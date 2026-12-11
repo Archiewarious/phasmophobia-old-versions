@@ -1,0 +1,481 @@
+# Phasmophobia Old Versions Launcher: architecture
+
+How the launcher works inside: where it keeps data, how it swaps saves, what happens after a crash or power loss, and how it deals with Steam. For using the launcher, see [README.md](README.md).
+
+Goals: copy nothing that does not need copying, put no load on the PC, switch versions fast, and behave the same on any Windows 10/11 PC with any paths and drives.
+
+## 1. Principles
+
+1. **At rest, everything looks like plain Steam.** The game folder, the save folder, the settings key and `steamapps\content` are in their normal state. Anything temporary (a swapped save, a junction) exists only during a game or a download and is recorded in a journal.
+2. **Rename, don't copy.** Saves and builds move only within one drive. The one exception is the game's settings key in the registry: it is small and is moved by copying, because renaming a registry key has crashed Windows (section 5.2). The only large disk write is the Steam download itself, and it lands straight where the build will stay.
+3. **Never delete anything automatically.** On a conflict the old item is set aside with a date in its name.
+4. **Journal first, then act.** Recovery can run any number of times and always reaches the same result.
+5. **When nothing is happening, the launcher does nothing.** No services, no autostart, no timers.
+
+## 2. Language and platform
+
+C# and WinForms on .NET Framework 4.8, built with the compiler that ships with Windows (`csc.exe` v4.0.30319, C# 5).
+
+| Option | What friends must install | Size | Start-up | Why not |
+|---|---|---|---|---|
+| **C# + .NET Framework 4.8** | nothing | ~240 KB | 0.2–0.4 s | chosen |
+| C++ / Win32 | nothing | ~300 KB | instant | three times the code and the bugs, to save 20 MB of RAM |
+| .NET 8 | a runtime, or a 60+ MB exe | 60+ MB | 0.3 s | a heavy file for the same result |
+| Rust | nothing | 2–5 MB | instant | needs a toolchain, harder UI, friends can't rebuild it themselves |
+| Python, AutoHotkey, PowerShell | nothing | 10+ MB | slow | antivirus false positives, console windows popping up |
+| Electron, Tauri | WebView2 | 5–150 MB | 1 s or more | far too heavy for a list and a few buttons |
+
+- .NET Framework 4.8 is built into Windows 10 1903 and later and into Windows 11. Older Windows 10 builds have 4.6–4.7; the launcher only needs what 4.5 offers.
+- One exe and nothing next to it. The manifest is embedded: text stays sharp at 125–150 % scaling, and no administrator rights are requested.
+- No ready-made tool does this. Players download builds through the Steam console and swap folders by hand.
+
+## 3. Processes
+
+One file, `PhasmoLauncher.exe`, in three roles:
+
+| Role | Started by | What it does |
+|---|---|---|
+| Window | the user, by double-click | version list, downloads, the Play button. Never touches saves itself |
+| Session | the window, `--session <version>`, no window of its own | backup → swap save → run the game → wait for it to exit → restore |
+| Steam shim | Steam, `--steam %command%` | the same as a session |
+
+- The session and the shim are the same code. While it runs it holds the mutex `PhasmoLauncher.Session`; that is how the window learns, without polling, that a session has ended.
+- The window can be closed in the middle of a game: the session finishes on its own.
+- A second window never opens; the first one is brought to the front instead.
+
+## 4. Where things live
+
+Launcher data is per Windows user. It sits on the same drive as the game save, so a save can be swapped by a plain rename:
+
+```
+%USERPROFILE%\AppData\LocalLow\
+  Kinetic Games\Phasmophobia\              live save: the only one the game reads
+  PhasmoLauncher\
+    settings.ini                           download drive, launch mode, number of backups, favourites
+    journal.ini                            what is swapped right now; no file = everything is in place
+    download.ini                           the download in progress
+    request.ini                            "run version X" for the Steam shim, valid for 2 minutes; slot= is the save
+    regmove.ini                            an unfinished registry key move; no file = no moves
+    migrate.ini                            an unfinished migration from the old save layout
+    saves\0.16.1.2\                        saves of this version: version.ini and one folder per save (section 5.1)
+    parked\                                the main save while an old version runs
+    backups\<date time> перед 0.16.1.2.zip       the last 10 are kept
+    backups\переход\                       zip of everything from the old layout, made before migration; never pruned
+    log.txt
+HKCU\SOFTWARE\Kinetic Games\
+  Phasmophobia                             live game settings
+  Phasmophobia [PhasmoLauncher parked]     the main settings while an old version runs
+```
+
+Folder and file names that the user may open (backups, saves) are in Russian, like the rest of the interface.
+
+On every drive that holds builds:
+
+```
+<Steam library>\PhasmoLauncher\            or X:\PhasmoLauncher if the drive has no Steam library
+  library.ini                              marker: builds are found again even after a Windows reinstall
+  builds\0.16.1.2\                         the build plus build.ini (version, manifest, size, download date)
+  _download\                               Steam writes here during a download
+```
+
+In the Steam folder:
+
+```
+<Steam>\PhasmoLauncher\PhasmoLauncher.exe       copy of the launcher for the "through Steam" mode
+<Steam>\steamapps\content\app_739630            junction to <drive>\PhasmoLauncher\_download, only during a download
+```
+
+- Saves are kept apart from builds: deleting or moving a build never touches that version's saves.
+- Saves belong to the Windows user, just like the game's own save. Builds on disk are shared by all users.
+- The launcher puts nothing into the game's save folder. Steam Cloud syncs that whole folder, and any extra file would end up in the cloud.
+- The main save of the current version is not part of any version's save list.
+
+## 5. Saves
+
+### 5.1 How a save is stored
+
+```
+PhasmoLauncher\saves\
+  0.10.1.2\
+    version.ini                      current=2025-03-14 20-15 Сейв 1   (the selected save)
+    2025-03-14 20-15 Сейв 1\         one save = one folder
+      slot.ini                       name and dates
+      registry.txt                   game settings: every value of the key, as is
+      game\                          the files from LocalLow\Kinetic Games\Phasmophobia
+    2025-03-13 22-40 Перед кровавой луной\
+    .new-2025-03-14 20-20 Сейв 2\    a new save or copy being built; not listed
+```
+
+- **Folder name** is `<date> <time> <name>`, so a save is easy to recognise in Explorer. The date and time are when the save was created (`yyyy-MM-dd HH-mm`), so folders sort in order and never clash. If the folder already exists, ` (2)`, ` (3)`… is appended.
+- **Characters** not allowed in Windows names (`<>:"/\|?*` and control characters) and trailing dots or spaces become `_` in the folder name. The full name is kept in `slot.ini`: «Кровавая луна: 2/3?» → folder `2025-03-14 20-15 Кровавая луна_ 2_3_`.
+- **Length.** A name is at most 40 characters, a folder name at most 61. The longest path inside the game save is 95 characters; with a normal profile path the full file path comes to about 225, under the 260 limit.
+- **The folder name is the save's id.** `version.ini`, the journal (`slot=`), `request.ini` (`slot=`) and the session's `--slot` refer to it. A save can only be renamed when no session is running, so the journal is always empty at that point.
+- **Game files are in `game\`.** During a game it is this subfolder that becomes the live folder, so `slot.ini` and `registry.txt` never land in the game's folder, which Steam Cloud syncs.
+- **`slot.ini`:**
+  ```
+  [slot]
+  name=Перед кровавой луной
+  created=2025-03-13 22:40
+  from=копия «Сейв 1»       empty / copy of main / copy of «…» / migrated / recovered
+  played=2025-03-14 20:15   empty until played
+  ```
+  The line above the Play button shows this name. "Played" is `played`, written by the restore after a game: the latest write time of the files in `game\`.
+- **`registry.txt`** is the launcher's own UTF-8 text format, tab-separated:
+  ```
+  PhasmoLauncher registry 1
+  key	
+  v	4	UnityGraphicsQuality_h1669003810	03000000
+  v	4	MasterVolume_h…	000000000000e03f            8-byte REG_DWORD (the float 0.5)
+  v	3	Language_h…	456e676c69736800            Unity string: REG_BINARY, UTF-8 with a trailing zero
+  key	Sub\\Path
+  v	3	Blob_h12345	
+  end	228	<SHA-1 of all lines above>
+  ```
+  - `key` is a subkey (empty = the key itself).
+  - `v` is a value: the registry type as a number, the name, and the bytes in hex, unchanged. That covers Unity's 8-byte REG_DWORD values, strings without a trailing zero, and empty values.
+  - `\`, tabs and line breaks in names are escaped.
+  - The `end` line holds the value count and a hash. A truncated or damaged file is never loaded: the game does not start, the window says the save's settings are damaged, and the game files stay intact.
+  - The file is written through a `.tmp` file, flushed to disk and swapped in (`FileUtil.AtomicWrite`), then read back and compared with the key.
+  - Why not `.reg`: double-clicking a `.reg` file imports it straight into the game's live key over the main settings, because the key path is written inside the file. The own format has no path, and only the launcher applies it, to a key it chose itself.
+  - No `registry.txt` means the save has no settings yet (a new empty save). The game creates defaults.
+
+Why version settings live in a file and not in per-version registry keys:
+1. The whole save is one folder. Copy, delete, rename and backup are operations on one folder, and one rename makes each of them atomic. With keys, every operation would span two stores with no shared transaction, each needing its own journal and recovery.
+2. The registry is the riskiest place to work (the 0x3B crashes, section 5.2). With a file, the registry changes only at the start and end of a game. Listing, copying, renaming and deleting saves never touch it, and `HKCU\SOFTWARE\Kinetic Games` does not fill up with "versions × saves" keys.
+3. Speed is the same: loading 230 values from a file is as many writes as moving a key.
+4. A whole save can go into a zip, the Recycle Bin or another PC.
+
+The main settings stay a `[parked]` key during a game, not a file, because that path is proven (moved with verification, tested at every break point) and lasts only while the game runs. If the launcher disappears mid-game, the settings remain visible in regedit right next to the game's key.
+
+### 5.2 Moving a registry key without renaming it
+
+Renaming the real `HKCU\SOFTWARE\Kinetic Games\Phasmophobia` key with `RegRenameKey` crashed Windows twice with a 0x3B blue screen. The stack was `nt!NtRenameKey → CmRenameKey → CmpReferenceSecurityNode → CmpKeySecurityIncrementReferenceCount`: the kernel writes a reference count into the hive and hits an access violation. It looks related to the hive page having already been flushed to disk: freshly created test keys, whose pages were still dirty, never crashed. So the launcher does not use `RegRenameKey` anywhere.
+
+Every key move goes like this:
+1. `regmove.ini` records the source, the target and the stage "copying".
+2. The key is copied under the new name. Each value is transferred as is, type and bytes, through `RegQueryValueEx`/`RegSetValueEx`. .NET can't be used here: Unity stores float settings as 8-byte REG_DWORD values, which .NET reads as Int64 and cannot write back. The real key has 11 such values out of 228.
+3. The copy is flushed to disk (`RegFlushKey`) and compared with the original, value by value.
+4. `regmove.ini` records the stage "copied", the source key is deleted, the registry is flushed, and `regmove.ini` is deleted.
+
+After an interruption, recovery finishes this file first. An incomplete copy is deleted and the source key stays intact; a complete copy means the source key is deleted. Copying the main settings into a new save only reads the live key into `registry.txt`; the key itself does not change.
+
+### 5.3 Starting a session
+
+The journal `journal.ini` stores `version`, `slot` (the save's folder name) and `phase`: `start` → `loading` → `playing`. It is always written through a `.tmp` file and a swap.
+
+Run by the session or the Steam shim, holding the `PhasmoLauncher.Session` mutex:
+1. Checks: no journal, no `parked`, no `regmove.ini`; the game is not running; the save folder exists; `registry.txt`, if present, reads cleanly and its hash matches.
+2. Journal: version, save, `phase=start`.
+3. Backup of the main save, if `SaveFile.txt` or `SaveFile.es3` changed since the last backup. The zip gets everything except `Player*.log`, plus a `.reg` with the game settings.
+4. Rename: live folder → `parked`. If there is no live folder, an empty `parked` is created.
+5. Rename: `<save>\game` → live folder. If there is no `game`, an empty live folder is created.
+6. Move the key `Phasmophobia` → `[parked]`: copy → verify → delete, through `regmove.ini` (section 5.2).
+7. Journal: `phase=loading`. The values from `registry.txt` are written into a new `Phasmophobia` key (`RegSetValueEx`, type and bytes unchanged), then `RegFlushKey` and a comparison with the file. If a `Phasmophobia` key somehow already exists at this point, the session stops and restores everything.
+8. Journal: `phase=playing`. Only now does the game start.
+
+The main save folder and the version's `game` folder move by rename, which is instant. Only the main settings key (into `[parked]`, ~230 values, verified) and the values from `registry.txt` (into the live key) are copied. Save files are never copied, neither at the start nor at the end.
+
+On the very first run of a version the user chooses between an empty save and a copy of the main one. That is the "New empty" or "Copy of main" operation (section 5.6) named «Сейв 1» and selected, followed by a normal session.
+
+### 5.4 Restoring
+
+The same code runs after the game exits and during recovery; running it twice changes nothing. It starts only when no `Phasmophobia.exe` process exists. After the game exits the session waits 5 more seconds; if the game restarted itself, it waits for that one too.
+
+1. Finish `regmove.ini`, if present (section 5.2).
+2. Folders, if `parked` exists: live folder → `<save>\game`, then `parked` → live folder.
+   - If something already sits in `game`, it is set aside and marked as a conflict.
+   - If the save folder is gone, it is recreated with a `slot.ini` named «Восстановлен <date>».
+3. Registry, if the `[parked]` key exists:
+   - `phase=loading`: the live key is a half-loaded copy of the file and is deleted. `registry.txt` is not touched.
+   - `phase=playing` with a live key: the key is dumped into `registry.txt.tmp`, flushed, read back, compared with the key and swapped in for `registry.txt`. Only then is the live key deleted.
+   - `[parked]` → `Phasmophobia` (moved with verification), then `RegFlushKey`.
+4. If the phase was `playing`, `played` is written to `slot.ini`. The journal is deleted.
+
+**The main rule.** The launcher deletes the live key only when both hold:
+- the main settings are already in `[parked]`;
+- the live key's contents are already in `registry.txt`: in `loading` the file is the source, in `playing` it has just been written and verified.
+
+Without a `[parked]` key, the live key is the main one, and recovery leaves it alone.
+
+### 5.5 If something was interrupted
+
+The journal is checked every time the window or the shim starts. In the "through Steam" mode the shim restores the save before the current version starts, even after a sudden power-off.
+
+| Interrupted at | State on disk and in the registry | What recovery does |
+|---|---|---|
+| steps 2–3 | everything in place, journal `start` | deletes the journal |
+| between 4 and 5 | `parked` exists, no live folder | `parked` → live |
+| between 5 and 6 | live folder is the version's save, main key in place | live → `game`, `parked` → live, leaves the key alone |
+| inside 6 | `regmove.ini` | incomplete copy: deletes the copy, key intact; complete: deletes the source |
+| inside 7 (`loading`) | `[parked]` exists, live key partly loaded | deletes the live key, `registry.txt` intact, then a normal restore |
+| during the game (`playing`) | everything swapped | full restore, settings dumped to the file |
+| dump: `.tmp` written but not swapped in | old `registry.txt`, live key intact | deletes `.tmp`, dumps again |
+| dump swapped the file, live key not yet deleted | new `registry.txt` | dumps again (same contents), deletes the live key |
+| live key deleted, `[parked]` not moved back | `[parked]` exists, no live key | moves `[parked]` → `Phasmophobia` |
+| after everything | the journal is left over | deletes the journal |
+
+**Write order.** Every launcher file (journal, `slot.ini`, `registry.txt`, `version.ini`, copied files) is flushed to disk before a rename makes it visible. NTFS logs renames in order, so after a power loss the disk holds the state after some whole step, never half a folder. LocalLow is on the system drive, which is always NTFS on Windows 10/11, so this holds on any PC.
+
+If anything is not where it is expected (for example, the version's save already exists and the live folder also holds an old save), nothing is deleted: the extra item is set aside, marked as a conflict, with a date.
+
+### 5.6 Save operations
+
+All operations run only in the window and only when no session is running:
+- the window takes the `PhasmoLauncher.Session` mutex without waiting. If it is held, a game is running: the buttons are disabled and the window says which save is in play;
+- the window checks that there is no journal, no `parked`, no `regmove.ini` and no `Phasmophobia.exe` process;
+- the mutex is held until the operation finishes (milliseconds). A Steam shim started at that moment waits up to 5 s for it.
+
+The lock covers all versions at once: one rule is easier to verify.
+
+| Operation | How |
+|---|---|
+| New empty | `.new-<id>\`: empty `game\`, `slot.ini` («Сейв N»), no `registry.txt` → rename to `<id>` → `version.ini current=<id>` |
+| Copy of main | `.new-<id>\game\` ← the live folder's files except `Player*.log` (about 0.7 MB, mostly card PNGs); `registry.txt` ← the live key (read only); `slot.ini` → verify → rename |
+| Copy of save "X", including "Save a copy of this save" after a game | the same from `X\game` and `X\registry.txt`, named «Копия «X»» |
+| Rename | the new name goes into `slot.ini` (`AtomicWrite`), then the folder is renamed in one step to `<same date> <new name>`. For the selected save, `version.ini` first gets `current=<new folder>` and `previous=<old folder>`, so an interrupted rename leaves the same save selected; afterwards only `current` remains. If the new name maps to the same folder (case or replaced characters only), the folder does not move. Names are 1–40 characters with no control characters; an empty name is rejected, and a name already used in this version gets ` (2)` |
+| Select | `version.ini current=<id>` (`AtomicWrite`) on «Готово» or «Играть на этом сейве» |
+| Delete (any but the selected one) | the whole save folder goes to the Windows Recycle Bin (`SHFileOperation`, `FOF_ALLOWUNDO`, no dialogs) |
+
+- **Delete** has no confirmation, so the Recycle Bin is the undo. A folder restored from the Recycle Bin shows up in the list again (its name starts with the creation time, not a number, so it never takes another save's place). If the Recycle Bin is off or unavailable, the save is deleted permanently with the same checks as "Delete version": the path sits directly in `saves\<version>` and contains no links.
+- **Atomicity.** A new folder appears in the list only after the single rename `.new-<id>` → `<id>`. An interruption before it leaves just `.new-*`, which the next start deletes: it is the launcher's temporary copy, and the source is intact.
+- **Names.** A new save is called «Сейв N», where N is one more than the highest number among this version's «Сейв k» names.
+- **The selected save** has no Delete button, so a version with saves always keeps at least one.
+- `request.ini` carries `slot=` for the shim; without it the shim takes `current` from `version.ini`.
+- **"Delete version" with "and its saves" ticked** sends the whole `saves\<version>` folder to the Recycle Bin, falling back to a checked permanent delete. A leftover `Phasmophobia [PhasmoLauncher <version>]` key from the old layout is deleted with `DeleteSubKeyTree`. All under the same mutex.
+
+### 5.7 Migration from the old layout
+
+The first releases kept a version's game files directly in `saves\<version>\` and its settings in a registry key `Phasmophobia [PhasmoLauncher <version>]`. The old layout is recognised when `saves\<version>` has no `version.ini` and no folders with `slot.ini`, or when such a key exists. A key counts as a version key only if the "version" part has no spaces or brackets: set-aside keys like `Phasmophobia [PhasmoLauncher конфликт <date>]` are not versions and are left alone. Folders with ` [` in the name (set aside) are skipped too.
+
+Migration must work whether a version has a folder and a key, only a folder, only a key, or neither. It runs when the window, a session or the shim starts: after `Recover()`, with a clean journal, under the session mutex, before the list is built. The version's build is not needed: saves migrate even if the build was deleted.
+
+1. A zip backup of everything old goes to `backups\переход\<date> до нескольких сейвов.zip`:
+   - the `saves\<version>\` folders in full, except `Player*.log`;
+   - for each key, `<version>.reg` (human-readable) and `<version>.registry.txt` (raw bytes).
+
+   It is written through `.tmp`, flushed and renamed. The "keep the last 10" rule does not prune `переход\`.
+2. Each version migrates on its own, with its own `migrate.ini` record (version, id, stage):
+   1. Rename `saves\<version>` → `saves\.old-<version>`.
+   2. Create `saves\.new-<version>\<id>\` with:
+      - `slot.ini`: name «Сейв 1», marked as migrated, `played` = the latest write time of the old files;
+      - `registry.txt` from the key: the key is only read, and the file is compared with it. No key, no file;
+      - `version.ini` with `current=<id>`, where `<id>` is `<migration date> Сейв 1`.
+   3. Rename `saves\.old-<version>` → `saves\.new-<version>\<id>\game`: no files are copied. With no old folder, an empty `game` is created.
+   4. Rename `saves\.new-<version>` → `saves\<version>`.
+   5. Verify: `registry.txt` is read back and compared with the key value by value (name, type, bytes).
+      - Match: `migrate.ini` records "verified", the version key is deleted with `DeleteSubKeyTree`, then `RegFlushKey`.
+      - Mismatch: the key stays, and a line goes to the log and the window.
+   6. `migrate.ini` is deleted.
+
+If migration was interrupted:
+- `.old-<version>` exists: roll back. `.new-<version>` is deleted (it holds only the launcher's `slot.ini`, `registry.txt` and `version.ini`), `.old-<version>` is renamed back to `<version>`, and migration starts over;
+- `.new-<version>` with `game` exists but `<version>` doesn't: continue from step 4;
+- `<version>` is already in the new layout but the version key remains: continue from step 5;
+- the key is gone but `migrate.ini` remains: delete `migrate.ini`.
+
+Migration only reads, compares and deletes whole keys. Set-aside folders and keys marked as conflicts are left alone and get a log line. Going back to an older launcher after migration is not supported: it won't see the saves, but it won't damage them either.
+
+## 6. Builds and downloads
+
+### Choosing a drive
+- The main window has a "where to download" list. Each drive shows its letter and label, SSD or HDD, free space and the folder path. The last item is "Other folder…".
+- Only local drives are listed: network drives can't hold a junction, and FAT32 can't hold files over 4 GB.
+- The default is the drive with a Steam library and the most free space. After that the launcher remembers the last choice.
+- In the version list, every downloaded build shows which drive it is on.
+
+### Downloading
+1. Checks:
+   - Steam is running;
+   - the chosen drive has enough space. Estimate: 0.20 and newer 50 GB, 2023–2026 35 GB, 2020–2022 15 GB;
+   - `content\app_739630` does not exist, is empty, or is a junction left from a previous download.
+2. If the chosen drive is not the Steam drive, `content\app_739630` becomes a junction to `<drive>\PhasmoLauncher\_download`. If the junction can't be created, the launcher offers to download to the Steam drive.
+3. The command goes to the clipboard and `steam://open/console` opens. If another program holds the clipboard, the command is shown in a field with a Copy button. The user presses Ctrl+V and Enter in the console themselves: there is deliberately no auto-paste and no bundled DepotDownloader. The console's input line is not visible through UI Automation (Steam exposes only 4 elements), so the launcher can't verify where keystrokes would go.
+4. Every 2–3 seconds a background thread updates:
+   - the percentage. The total size is known from the first second: the console prints "Downloading depot 739631 (N files, X MB)", and `<Steam>\logs\content_log.txt` gets an `update started : download 0/<bytes> … stage 0/<bytes>` line;
+   - the folder size;
+   - Steam's disk write speed, from the I/O counters of `steam.exe`. It is needed because Steam may pre-allocate space for `download_depot`, so the folder size can run ahead of the real download;
+   - new lines of `<Steam>\logs\console_log.txt`. Only appended data is read.
+5. The console prints `Depot download complete : "<path>\depot_739631" (manifest <id>)`. The line reaches `console_log.txt` a few seconds after the last file is written. While a download is in progress, `state_739630_739631.patch` sits next to the folder, and Steam deletes it at the end. Then:
+   - `depot_739631` is renamed to `builds\<version>`. If Steam still holds files, the launcher retries for up to 30 seconds;
+   - `steam_appid.txt` and `build.ini` are written;
+   - the junction is removed.
+6. If the console prints "Access Denied" or "manifest request code", the launcher reports that Steam no longer serves this build and offers to remove the partial download.
+7. The download is recorded in `download.ini`, so the window can be closed: tracking resumes on the next open. If Steam closes mid-download, the launcher reports the download as interrupted. Steam can't resume it; it has to start over.
+
+### Downloaded builds
+- Builds are found in the background after the window is shown: in known folders, in `X:\PhasmoLauncher` and in Steam libraries on every drive. A sleeping HDD never delays the window.
+- The size comes from `build.ini`; 30 GB folders are not re-measured.
+- Download progress shows everywhere: a "Downloading N %" badge in the version row, step ② in the card, an item in the status bar. `download.ini` keeps the log offsets from the start, so after reopening the window the logs are re-read from the start of the download and the percentage is right at once.
+
+### Deleting a version
+- "Delete version" link in the card of a downloaded version. The current Steam version can't be deleted and has no link.
+- Confirmation shows how much space is freed, on which drive, and that the only way back is to download again. A "Delete this version's saves too" checkbox is off by default.
+- Checks before deleting; if any fails, nothing is deleted:
+  - the folder sits directly in `<root>\PhasmoLauncher\builds\` and is not a link itself;
+  - it contains `Phasmophobia.exe`;
+  - there are no reparse points inside (junctions, symlinks); the walk never enters them;
+  - the version is not being played, downloaded, or waiting for a Steam Cloud restore.
+- Deletion is permanent, bypassing the Recycle Bin: 27 GB would not fit. It runs in the background file by file with a progress bar in the card. `Phasmophobia.exe` goes last, so an interrupted delete leaves the version listed and it can be deleted again.
+- With the checkbox, the version's saves go too (section 5.6). Without it, the saves stay: download the version again and the progress is still there.
+- Afterwards the card says the version was deleted, how much was freed, what happened to the saves, and offers "Download again".
+
+## 7. Launch modes
+
+### Direct (default, no setup)
+The session runs `<build>\Phasmophobia.exe` with a `steam_appid.txt` (739630) next to it. Steam must be running; if it is closed, the launcher starts it. Online play with friends works in this mode.
+
+### Through Steam (optional, turned on in Settings)
+- Only needed for the Steam overlay and friend invites.
+- One-time setup. In Steam: Phasmophobia → Properties → General → Launch Options, paste
+  `"<Steam>\PhasmoLauncher\PhasmoLauncher.exe" --steam %command%`.
+  The launcher puts this line on the clipboard. To check the setup it does a test launch through Steam without the game: Steam shows "in game" for a second.
+- Steam points at the launcher's copy in the Steam folder, not at the downloaded exe, so the original file can be moved or deleted. The window refreshes that copy whenever no session is running.
+- "Play" in the Steam library works as before and starts the current version. The shim only checks that the main save is in place.
+- The "Steam · current" row in the window simply starts the game through Steam.
+- Pros:
+  - the game starts exactly like it normally does from Steam;
+  - the game folder is not touched;
+  - while the shim runs, Steam considers the game running and doesn't install updates.
+- Cons:
+  - if `<Steam>\PhasmoLauncher` is deleted, Steam can't start the game until the launch options line is cleared. The window has a "How to turn off" button;
+  - it doesn't work if the game is owned but not installed in Steam. Direct mode still works then.
+
+How an old version starts in this mode:
+
+```
+Window:  "Play 0.16.1.2" → request.ini → steam://rungameid/739630
+Steam:   cloud sync (nothing if the cloud is off), starts the shim
+Shim:    journal → backup if the save changed → 2 folder renames and 2 key moves → Phasmophobia.exe from the build
+         … game …
+Shim:    2 folder renames and 2 key moves back → journal deleted → exit
+Steam:   "game closed", cloud sync
+```
+
+## 8. Steam Cloud
+
+- **How it is read.** `<Steam>\userdata\<ActiveUser>\7\remote\sharedconfig.vdf` → `apps\739630\cloudenabled`. Steam writes this file right after the setting is toggled, so the launcher always sees the real state.
+- **An old version never starts while the cloud is on.** In direct mode Steam syncs the cloud when the game exits, even if it was not started from Steam. That happens before the launcher restores the save, so the old save would be uploaded.
+- **Play turns the cloud off itself.** If the cloud is on when Play is pressed for an old version, the window (after asking which save to start from, if needed) closes Steam (`steam.exe -shutdown`), sets `cloudenabled` = 0, starts Steam, waits for it to sign in and starts the game. The version screen shows the current stage («Выключаю облако Steam…», 1–2 minutes). Steam picks up the edited file on start and uploads it to its own cloud. If anything fails (a download, delete, game or cloud restore in progress, no account, Steam didn't close or didn't sign in, the cloud still on after the restart), the reason is shown on the version screen and the game does not start.
+- **Waiting for Steam to be ready (`SteamEnv.WaitReady`).** A fixed delay is not reliable: `ActiveUser` in the registry is set at once, and the pid in `ActiveProcess` doesn't match the `steam.exe` process. Before starting Steam the launcher records the lengths of `logs\connection_log.txt` and `logs\console_log.txt` (`MarkStart`), then reads only new lines once a second. Steam is ready when `steam.exe` is running, `ActiveUser` is not 0 and the new `connection_log` lines contain `[Logged On, …]` (`RecvMsgClientLogOnResponse() : processing complete`, usually 2 s after start). Offline, Steam never signs in; then `System startup time` in `console_log` plus 45 s since start is enough. Then 2 more seconds. Limit: 3 minutes. The log check is a pure function, `SteamEnv.ReadyByLogs`, tested on lines from real logs. A session that started a closed Steam itself waits the same way.
+- **Manually, in Settings.** The "Steam Cloud for Phasmophobia" section shows the state and a Turn off/Turn on button (with a confirmation and the same Steam restart). It is disabled during a download, delete, game or cloud restore.
+- **Through-Steam mode.** Steam's `cloud_log.txt` shows "AC Exit" only after Steam stops tracking the shim, i.e. after the save has been restored. The cloud is still turned off in this mode: after a power loss mid-game, "AC Launch" on the next start runs before the shim restores the save, and Steam would see the old version's save.
+- **Turning the cloud back on after a game: the «Автоматически возвращать актуальную версию и облако Steam» checkbox.** It sits under every Play button for an old version: in the card, "Play again" after a game, and step ③ of a download. Off by default, shared by all versions (`settings.ini`, `[settings] cloudBack=1`). The current version doesn't have it.
+  - The session process turns the cloud back on, not the window, so it works with the window closed. The window passes the choice as `--session … --cloud-back`, or in `request.ini` for the through-Steam mode; there the shim, on exit, starts `PhasmoLauncher.exe --cloud-back`, which waits for the shim to end (Steam waits for the shim, so Steam can't be restarted from inside it).
+  - The cloud-back process takes the `PhasmoLauncher.CloudBack` mutex as soon as it starts. While it is held, a new session or shim refuses to start an old version (exit code 8, "Steam is still restarting after the last game") instead of racing the restart.
+  - Order: the game closed → save and settings restored, journal deleted, no parked folder or key, no `regmove.ini` → session mutex released → close Steam → `cloudenabled` = 1 in `sharedconfig.vdf` → start Steam.
+  - The cloud is NOT turned on if the session ended with an error, recovery left something behind, `Phasmophobia.exe` is still alive, `download.ini` records a download, or Steam or `sharedconfig.vdf` can't be found. The reason goes to `log.txt` and `cloud-back.ini`; the process shows it in a message box and the window shows it in the card.
+  - The "is it time" decision is a pure function, `CloudBack.Decide`, with tests. Under test (`PHASMOLAUNCHER_TEST_ROOT`) Steam is never touched; the result is only recorded.
+  - Progress shows in the "Game closed" card and in the status bar.
+  - If the current version was played with the cloud off, Steam may report a cloud conflict. The "Game closed" card warns about it in one line: keep the files from this computer unless you played on another PC.
+- **The game's own cloud backup is not managed.** It exists since version 0.8.0.0. For solo play on old versions the window suggests Steam's offline mode.
+
+## 9. Performance
+
+| Action | Disk work | Time |
+|---|---|---|
+| Open the launcher | the registry and 3–4 small Steam files; drives are scanned in the background | window in under 0.5 s |
+| Pick a version | nothing | instant |
+| Play, direct mode | 2 folder renames, 2 registry key moves (~230 values copied, hive flushed), a ~0.5 MB zip if the save changed | ~0.1–0.3 s before the game starts |
+| Play through Steam | the same plus Steam's launch | 1–3 s, Steam's time |
+| Exit the game | 2 folder renames, 2 key moves | a fraction of a second |
+| Download | Steam writes straight to the chosen drive, one rename at the end | as fast as Steam downloads |
+| During a game | the launcher waits for the process | 0 % CPU, ~20 MB RAM |
+
+## 10. Compatibility
+
+- Windows 10 (1607 and later) and Windows 11, 64-bit. The game is 64-bit only.
+- **Paths** come only from the registry and Steam's own files: `SteamPath`, `libraryfolders.vdf` (old and new format), `appmanifest_739630.acf`. LocalLow comes from the system API, not from string concatenation. Spaces, Cyrillic and any drive letters work.
+- **Several Steam accounts.** The cloud setting is read for the account that is signed in.
+- **Game location.** Any Steam library. If the game is not installed in Steam, downloads and direct mode still work.
+- **No administrator rights.** Users normally have full access to the Steam folder. If not, the launcher says exactly what failed.
+- **Unsigned exe.** On the first run of a downloaded copy, Windows SmartScreen shows a warning ("More info" → "Run anyway"). Building from source with `build.cmd` avoids it: an exe built on your own PC triggers no warning. There are no packers or obfuscation, to avoid alarming antivirus software.
+
+## 11. User interface
+
+The window is a shell over the core: saves, sessions, downloads and the cloud work as described above, and the window only shows their state and calls them.
+
+**Look.** Dark theme: background `#0A0C0B`, panels `#0F1311`/`#141917`, lines `#1E2723`/`#2A3830`, text `#ECEAE3`/`#AEB6B0`/`#8B958F`, accent `#8FE3A7`, warning `#E9B44C`, error `#EF6B5E`. A custom title bar («PHASMOPHOBIA · СТАРЫЕ ВЕРСИИ», minimise, close) with no system frame: the window drags by the title, resizes by its edges and has a shadow. Everything is painted on one surface (GDI+); the search box is the only native Windows control. The fonts Oswald, Manrope, JetBrains Mono and Caveat (OFL) are embedded if they are in `fonts\` at build time; otherwise Bahnschrift SemiCondensed, Segoe UI, Consolas and Segoe Print are used. Sizes are given for 100 % and multiplied by the Windows scale (100–200 %). Minimum window size is 960×660 at 100 %.
+
+**Screens.**
+1. First-run wizard, two steps (the cloud is handled by Play, section 8). Steps on the left, the current step on the right, Back/Next at the bottom.
+   - "Check": Steam, the game, the save. Anything missing gets a card with a hint and "Check again". Next is enabled once Steam is found: old versions work without the game installed and without a save.
+   - "Drive for versions": drive cards (letter, label, SSD/HDD, used space, how many versions fit), a path line and "Other folder…". "Done" saves the choice and `wizardDone` in `settings.ini`.
+2. Library. Left: search, filters "All / ★ Favourites N / Downloaded", the list grouped by year. Each row shows the version and its release day and month («15 авг»; the year is in the group header; if it doesn't fit before the badge, the date moves to a second line), a badge on the right ("In Steam", "Downloaded", "Downloading N %", "Deleting" or "Playing") and a star. Right: the selected version with its badge, a favourite toggle, the version number with a large release date («Вышла 15 августа 2024», or just the month when the day is unknown), a short tagline, the description, "Size" and "Save" cards, up to three warnings (solo only, voice through Windows, `SaveFile.es3`) and one big Download or Play button. The status bar at the bottom: Steam, cloud on/off (or "turning off"/"turning on" while Steam restarts; text only), the drive and free space, download and delete progress, Settings.
+3. Download: the right side of the library for a version being downloaded, three steps chosen by the download state, not by buttons:
+   - ① `Waiting`: the command on the clipboard, a drawn Steam console with the command, the Ctrl+V and Enter keys, "Copy again", "Open console", "Cancel";
+   - ② `Running`: a progress bar, "X of Y GB · speed · ≈ time left"; the window can be closed, and the only way to stop is closing Steam. `Denied`/`Interrupted` show here too, with "Remove partial download" and "Close";
+   - ③ `Completed`: the version path, Play and, under it, the cloud-back checkbox (section 8).
+4. Play: the right side of the library for a downloaded version:
+   - before a version's first run: "Which save to start from?": Empty / Copy of yours / Cancel;
+   - the save row above Play («Сейв: <name> · играли <when>») with a «Сменить или сохранить» button that opens the "Saves of this version" dialog (section 5.6);
+   - during a session: a blinking "Playing" dot and three steps (save set aside ✓, game ●, back after exit ○);
+   - under Play, the cloud-back checkbox with a caption (section 8); above the version number, "Open folder" and "Delete version" links (section 6);
+   - after a session: "Your save is in place", which save the progress went to, "Save a copy of this save", and "Play again" with the same checkbox, until another version is selected. If the checkbox was on, a cloud-back panel: in progress / turned on, with the conflict hint / not turned on and why;
+   - deleting: "Delete X?" with the saves checkbox → "Deleting…" progress → "Version deleted" and "Download again".
+5. Settings (a dialog over the library): the download drive, Steam Cloud for the game (state and Turn off/Turn on), the optional through-Steam launch (overlay, invites) with its instructions and check. At the bottom: "Open data folder" (`LocalLow\PhasmoLauncher` in Explorer, created if missing), links to the backups folder and `log.txt`, a one-line caption on what that folder holds, and "Run first-time setup again" to the left of Close (so the dialog fits at the smallest window height). There is no portable mode; data always lives in LocalLow.
+
+**When the wizard shows.** On opening the window, if any of these holds:
+- `settings.ini` has no `wizardDone=1` (first run);
+- Steam is not found or the game is not installed: from step 1.
+
+The wizard also opens at step 2 (drive) from Settings and before the first download if no drive is chosen. Otherwise the library opens straight away.
+
+**Personal favourites.** Every user has their own stars: `settings.ini`, `[favorites] versions=0.8.1.7,0.10.1.2` (class `Favorites`). A star is toggled by clicking it in a list row (always visible on favourites, shown on hover on other rows) or with the toggle in the right panel. The "★ Favourites N" filter uses this list. On first run, while the key is missing, it is filled from `Catalog.DefaultStars` and written at once. After that only the user's choice counts: if all stars are removed, `versions=` stays empty and is never refilled.
+
+**Messages.** Results (save restored after a crash, cloud turned off, errors) appear as a line above the status bar with an OK button. Questions use a dark dialog in the same style.
+
+## 12. Tests
+
+`tests\run-tests.cmd` builds a separate copy of the exe and runs the tests. They work on a `SaveLayout` in the tests' temporary folder and on `HKCU\Software\PhasmoLauncherTest\…`. Core code takes paths, keys, the "is the game running?" check and the Recycle Bin as parameters. Every test has a guard: `LiveDir` and `DataDir` are inside the tests' work folder, `RegParent` is under `Software\PhasmoLauncherTest`, and mutex names start with `PhasmoLauncherTest.`.
+
+- **Mutexes.** `SaveLayout.LockName` is unique per test, and the "is the game running?" check is `SaveLayout.GameCheck`, so tests and a real session never interfere. End-to-end checks run the real `PhasmoLauncher.exe` with `PHASMOLAUNCHER_TEST_ROOT` set: it then uses test folders, the test key and the `PhasmoLauncherTest.Session` mutex.
+- **Recycle Bin.** In tests `Slots.Recycle` moves the folder into the work folder's `recycle\`. The real Recycle Bin (`SHFileOperationW`) is never called; a test only checks that its structure layout matches `shellapi.h` (x64: 56 bytes, `fFlags` at +32).
+- **Old keys.** Tests flush their test key first, so it behaves like an "old" key whose hive pages are already on disk (section 5.2).
+
+What is covered:
+1. **`registry.txt`** reads back byte for byte: 8-byte REG_DWORD; REG_SZ without a trailing zero and with extra zeros; empty REG_BINARY; REG_MULTI_SZ, REG_EXPAND_SZ, REG_QWORD; the default (unnamed) value; names with tabs, line breaks, `\` and non-ASCII; subkeys; a set shaped like the real key (228 values, 11 of them 8 bytes). `RegSetValueExW` appends a zero to a string written without one (checked with `NtQueryValueKey`), so neither the game nor the launcher can write such a string through Win32, while `RegQueryValueExW` returns the bytes as stored. A truncated file, an extra line or a wrong hash is rejected.
+2. **Session.** The "game" changes files and settings. After the restore the save has new `game\` and `registry.txt` and a `played` date; the main save and key are bit-for-bit as before; `Leftover()` is empty; no `.tmp` files remain.
+3. **Interruption at every point of start and restore**, including `loading` with half the values and both dump points. `Recover()` runs twice, then: the main save and key are as before the game; the version's save is entirely "before" or entirely "after", never a mix; after an interruption in `loading`, `registry.txt` is unchanged.
+4. **A save without `registry.txt`** (new empty): the game creates the key, and the file appears after the restore.
+5. **Operations:** new empty, copy of main, copy of a save, rename, select, delete. An interruption before the final rename leaves the list unchanged and `.new-*` is removed on the next start. The selected save can't be deleted. Any operation refuses and changes nothing if there is a journal, `parked` or `regmove.ini`, the mutex is held, or the game is "running". Names: empty, long, duplicates → ` (2)`, quotes, Unicode, «Сейв N» numbering after deletes. Folders (with a fixed clock), forbidden characters, taken folders, rename following the selection, and an interruption at every point of renaming the selected save.
+6. **Recycle Bin.** A save goes to the test Recycle Bin whole and shows up again when restored. With the Recycle Bin unavailable, it is deleted permanently with checks; a link inside the folder is refused.
+7. **Migration:** folder and key, folder only, key only, neither, two versions at once. The zip holds the files, `.reg` and raw bytes; after migration `game\` matches the old files by hash and `registry.txt` matches the deleted key; a second run does nothing; an interruption at every stage ends the same way, and the key is deleted only after verification; conflict folders and keys stay.
+8. **"Delete version" with saves.** All of the version's saves and any old key go; the main save and other versions' saves stay.
+9. **Shim.** With `slot=` in `request.ini` the game runs on that save, without it on `current`.
+10. **Whole session** through `--session` on a test root, with a selected save.
+11. **Cloud restore race.** While the cloud-back mutex is held, the shim and the session refuse to start an old version.
+12. **Sources and exe.** Every P/Invoke in the built exe is read by reflection: neither the method name nor the `DllImport` `EntryPoint` contains `RenameKey`. The exe bytes contain no "RenameKey" (ASCII or UTF-16), no `GetProcAddress`, `LoadLibrary` or `GetDelegateForFunctionPointer`. In the sources "RenameKey" appears only in comments.
+13. **Screenshots** of every screen, for visual review.
+
+The tests need the version table and a save backup. By default they are looked up one folder above the repository; the paths can be passed as `--table` and `--save-source`.
+
+## 13. Verified in practice
+
+- **Cloud.** When the setting is toggled in the game's properties, Steam writes `sharedconfig.vdf` about a second later (`console_log.txt` logs "saving roaming config store"). If Steam is closed, the value edited and Steam started again, it takes the edited file and uploads it to its own cloud. That is why the launcher can turn the cloud off itself.
+- **Downloading through a junction.** `content\app_<app>` → a folder on another drive works without administrator rights: Steam writes the files there, though its log shows a path on the Steam drive. "Depot download complete" reaches `console_log.txt` about 20 seconds after the last file. `state_<app>_<depot>.patch` exists only during the download. Renaming the finished `depot_<depot>` folder into `builds\…` takes milliseconds, and the junction is removed without harm to the files.
+- **Test launch through Steam without the game.** Steam writes the launch options line to `localconfig.vdf` right after the properties window closes. `steam://rungameid/739630` starts the shim about a second later with `%command%` = `"…\steamapps\common\Phasmophobia\Phasmophobia.exe"` and `SteamAppId=739630`.
+- **Cloud order from `cloud_log.txt`.** "AC Launch" comes before the shim starts, "AC Exit" after Steam stops tracking the shim. With the cloud off, Steam still scans the files on launch and exit ("Sync Disabled") but uploads nothing.
+- **Real sessions.** Several versions (0.10.1.2, 0.8.1.7, a September 2020 build) were downloaded, played and deleted on a real PC, with the save swap, backups and cloud restore working as described.
+- **Online with friends** works with old versions in direct mode.
+
+## 14. Risks
+
+- **Windows bugs in registry code.** `RegRenameKey` on the old key crashed Windows twice. Key renames are gone; what remains is ordinary key creation, writes and deletion, which Windows and games do all the time. A future Windows build could bring a similar bug, so any new registry operation should first be tested on an "old" key (hive flushed to disk), not a freshly created one.
+- **A stale shim in the Steam folder.** Steam runs the copy `<Steam>\PhasmoLauncher\PhasmoLauncher.exe`. The window refreshes it on start, but after code changes the copy must be replaced right away, or Steam will run old code.
+- Steam may stop serving old builds at any time.
+- No resume: closing Steam in the middle of a 30 GB download means starting over.
+- The console and launch options are part of Steam's UI, and Valve may change them.
+- Kinetic Games may shut old versions out of the Photon servers.
+
+## 15. Not included, could be added
+
+- Moving a build to another drive. That is a 20–47 GB copy, so only as a separate button.
+- Updating the version list without rebuilding. The list is compiled into the exe.
+- Running an old build from the real game folder (swap `common\Phasmophobia` for a junction during the game), in case some version's multiplayer ever needs it.
+
+## Sources
+
+- Running another exe through Steam launch options (`%command%`) on Windows: [EzioTheDeadPoet's guide](https://gist.github.com/EzioTheDeadPoet/9fbba3751cee957a2c1f7ac33e7539b2), [Steam discussion](https://steamcommunity.com/discussions/forum/0/3719440592186750251).
+- Steam syncs the cloud when a game started outside Steam exits: [developer notes](https://notes.adamlearns.com/notes/adam-learns---notes/game-development/steam-valve/steam-cloud/), [Steam logs in an ultrakill-mac issue](https://github.com/Yash-Singh1/ultrakill-mac/issues/1), [Steamworks: Steam Cloud](https://partner.steamgames.com/doc/features/cloud).
+- Space pre-allocation during `download_depot`: [Steam Client Beta](https://steamcommunity.com/groups/SteamClientBeta/discussions/0/1621724915784376270/).
+- How players switch versions by hand today: [Steam guide 3720780373](https://steamcommunity.com/sharedfiles/filedetails/?id=3720780373), [Steam guide 2532508661](https://steamcommunity.com/sharedfiles/filedetails/?id=2532508661).

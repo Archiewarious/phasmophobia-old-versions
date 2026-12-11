@@ -1,0 +1,10 @@
+# build output
+/PhasmoLauncher.exe
+/tests/bin/
+
+# local files that are not part of the source
+/screenshots/
+/mockup/
+
+# temporary files
+*.tmp
