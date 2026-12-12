@@ -13,7 +13,7 @@ A launcher for anyone who wants to play an old version of Phasmophobia. It downl
 - The first time you play a version, you choose its save: your own progress, a ready "666" save (level 666, money and every item), or a fresh start. Old versions get the progress they can read: prestige and levels they didn't have are cut before every launch.
 - If you turn it on in Settings, statistics you earn in an old version (ghosts, photos, games played) are added to your main save. Sound, mouse and screen settings come from the current version.
 - If the game crashes or rejects the save, the launcher says so and prepares an error report with personal data removed.
-- The launcher updates itself from this page, and identical files of different versions are stored once.
+- The launcher updates itself from this page. Identical files of downloaded versions can be stored once (off by default, in Settings).
 
 You need Windows 10 or 11 and Phasmophobia on Steam. Nothing else to install. The interface is in Russian.
 

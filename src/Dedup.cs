@@ -22,7 +22,7 @@ namespace PhasmoLauncher
         }
 
         /// <summary>The «Хранить одинаковые файлы один раз» checkbox, on by default.</summary>
-        public static bool Enabled(Ini settings) { return settings.Get("settings", "dedup", "1") != "0"; }
+        public static bool Enabled(Ini settings) { return settings.Get("settings", "dedup", "0") == "1"; }
 
         static IEnumerable<string> Files(string dir)
         {

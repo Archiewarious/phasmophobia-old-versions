@@ -541,7 +541,7 @@ The backups window shows level, prestige and money from `SaveFile.txt` inside ea
 
 ### 16.9 Identical files once
 
-After a scan, in the background with low disk priority, each build of the launcher's `builds` folders gets one pass: a file with the same relative path and size in another build on the same drive is compared byte by byte, and if equal, a hard link to it is created under a temporary name and moved over the file with one rename. Steam's own install is never linked. «Удалить версию» counts only files with one name as freed; the card shows "своих N ГБ". Settings checkbox, on by default.
+After a scan, in the background with low disk priority, each build of the launcher's `builds` folders gets one pass: a file with the same relative path and size in another build on the same drive is compared byte by byte, and if equal, a hard link to it is created under a temporary name and moved over the file with one rename. Steam's own install is never linked: if Steam patches a file in place during an update, a linked old version would change with it. Off by default until it is checked on real downloads (0.8.1.7 and 0.21.0.1 share 4.49 GB byte for byte, mostly voice recognition models). «Удалить версию» counts only files with one name as freed; the card shows "своих N ГБ". Settings checkbox, off by default.
 
 ## Sources
 
