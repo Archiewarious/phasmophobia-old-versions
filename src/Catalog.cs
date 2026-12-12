@@ -134,6 +134,122 @@ namespace PhasmoLauncher
             return DateTime.MinValue;
         }
 
+        // ------------------------------------------------------------ saves (ARCHITECTURE.md, "Save formats")
+        // Values marked "не проверено" come from patch notes or reasoning, not from a game run: each is one line to fix.
+
+        static readonly DateTime FirstD = new DateTime(2022, 9, 27);    // 0.7.0.0: SaveFile.txt with Level (by the file 0.8.1.7 writes)
+        static readonly DateTime FirstE = new DateTime(2023, 8, 17);    // 0.9.0.0: NewLevel, prestige
+        static readonly DateTime FirstLevel9999 = new DateTime(2024, 6, 25);   // 0.10.0.0 Eventide: level up to 9999 per prestige
+        static readonly DateTime FirstPrestige4000 = new DateTime(2026, 5, 5); // 0.17.0.0: prestige up to 4000
+
+        /// <summary>Generation by date, for versions not downloaded (no code to read). Unknown before 0.7: the B/C border is found only by Detect.</summary>
+        public static SaveGen GenGuess(GameVersion v)
+        {
+            if (v.SortDate >= FirstE) return SaveGen.E;
+            if (v.SortDate >= FirstD) return SaveGen.D;
+            if (v.Name == "0.6.3.1") return SaveGen.C;   // проверено 11.12.2026
+            if (v.Name == "2020-09") return SaveGen.B;   // проверено 11.12.2026
+            return SaveGen.Unknown;
+        }
+
+        /// <summary>Highest prestige the version accepts. 0: no prestige (0.7–0.8 read Prestige and fail on 20, проверено 12.12.2026).</summary>
+        public static int MaxPrestige(GameVersion v, SaveGen g)
+        {
+            if (g != SaveGen.E) return 0;
+            if (v.SortDate >= FirstPrestige4000) return 4000;
+            return 20;                                    // 0.10 проверено 11.12.2026, 0.9 по патчноутам
+        }
+
+        /// <summary>Highest level per prestige: 999 in 0.9.x (не проверено на сборке), 9999 from 0.10.</summary>
+        public static int MaxLevel(GameVersion v, SaveGen g)
+        {
+            if (g != SaveGen.E) return int.MaxValue;     // before prestige there was no cap (people played at 91 919)
+            return v.SortDate >= FirstLevel9999 ? 9999 : 999;
+        }
+
+        /// <summary>When 0.9.x level is cut to 999, Experience becomes 0: at the cap 0.9 stops gaining experience. Не проверено.</summary>
+        public const bool ZeroExpWhenLevelCut = true;
+
+        /// <summary>
+        /// Key with the level that a D-generation version reads. 0.8.1.7: Level (проверено 12.12.2026); 0.7.x: не проверено.
+        /// B and C keep experience in myTotalExp (level × 100).
+        /// </summary>
+        public const string LevelKeyD = "Level";
+
+        /// <summary>Statistics counters (the stats block of the save). The launcher exchanges only those a version's code knows.</summary>
+        public static readonly string[] StatCounters =
+        {
+            "totalHuntTime", "amountOfGhostHunts", "timeInFavouriteRoom", "roomChanged", "abilitiesUsed", "amountOfGhostEvents",
+            "fuseboxToggles", "lightsSwitched", "objectsUsed", "doorsMoved", "amountOfGhostInteractions", "ghostDistanceTravelled",
+            "revivedAmount", "ghostsRepelled", "photosTaken", "videosTaken", "soundsTaken", "amountOfCursedHuntsTriggered",
+            "amountOfCursedPossessionsUsed", "objectivesCompleted", "ghostsMisidentifiedAmount", "ghostsIdentifiedAmount",
+            "itemsLost", "itemsBought", "moneySpent", "moneyEarned", "diedAmount", "timeSpentBeingChased", "timeSpentInGhostsRoom",
+            "timeSpentInTruck", "timeSpentInLight", "timeSpentInDark", "timeSpentInvestigating", "phrasesRecognized",
+            "sanityGained", "sanityLost", "distanceTravelled", "amountOfBonesCollected",
+        };
+
+        /// <summary>Statistics dictionaries. Ghost dictionaries are keyed by name, playedMaps by map number.</summary>
+        public static readonly string[] StatDicts = { "mostCommonGhosts", "ghostKills", "playedMaps" };
+        public static readonly string[] GhostDicts = { "mostCommonGhosts", "ghostKills" };
+
+        /// <summary>Ghost names seen in saves. Whether a build knows one is read from its code ("\0Name\0"), new names are checked as they appear.</summary>
+        public static readonly string[] KnownGhostNames =
+        {
+            "Spirit", "Wraith", "Phantom", "Poltergeist", "Banshee", "Jinn", "Mare", "Revenant", "Shade", "Demon", "Yurei", "Oni",
+            "Yokai", "Hantu", "Goryo", "Myling", "Onryo", "TheTwins", "Raiju", "Obake", "Mimic", "Moroi", "Deogen", "Thaye",
+            "Obambo", "Gallu", "Dayan", "Aswang", "Kormos", "Deildegast",
+        };
+
+        /// <summary>
+        /// Items for "Стандартный 666": every name whose "&lt;name&gt;Inventory" string is in the version's code gets 666.
+        /// 0.8.1.7 knows exactly the first 22 (проверено по сборке).
+        /// </summary>
+        public static readonly string[] InventoryItems =
+        {
+            "EMFReader", "Flashlight", "Camera", "Lighter", "Candle", "UVFlashlight", "Crucifix", "DSLRCamera", "EVPRecorder",
+            "Salt", "Sage", "Tripod", "StrongFlashlight", "MotionSensor", "SoundSensor", "Thermometer", "SanityPills",
+            "GhostWritingBook", "ParabolicMicrophone", "Glowstick", "HeadMountedCamera", "DOTSProjector",
+            "SanityMedication", "PhotoCamera", "Repellent", "Igniter", "HeadGear", "Firelight", "VideoCamera", "UVLight",
+            "SpiritBox", "SoundRecorder", "DowsingRods",
+        };
+
+        /// <summary>
+        /// playedMaps: map number → first version that has it. From the LevelType enum: 0.8.1.7 has 0–11, 0.21.0.1 has 0–14
+        /// (12 PointHope, 13 NellsDiner, 14 TestLevel). Numbers not listed (15, 42) match no enum and count as unknown
+        /// to every old version. Negative numbers are always dropped.
+        /// </summary>
+        public static readonly KeyValuePair<int, string>[] MapsSince =
+        {
+            new KeyValuePair<int, string>(0, "0.7.0.0"), new KeyValuePair<int, string>(1, "0.7.0.0"),
+            new KeyValuePair<int, string>(2, "0.7.0.0"), new KeyValuePair<int, string>(3, "0.7.0.0"),
+            new KeyValuePair<int, string>(4, "0.7.0.0"), new KeyValuePair<int, string>(5, "0.7.0.0"),
+            new KeyValuePair<int, string>(6, "0.7.0.0"), new KeyValuePair<int, string>(7, "0.7.0.0"),
+            new KeyValuePair<int, string>(8, "0.7.0.0"), new KeyValuePair<int, string>(9, "0.7.0.0"),
+            new KeyValuePair<int, string>(10, "0.7.0.0"),
+            new KeyValuePair<int, string>(11, "0.7.0.0"),   // Camp Woodwind; 0.7.x не проверено, 0.8.1.7 проверено
+            new KeyValuePair<int, string>(12, "0.10.0.0"),  // Point Hope, по патчноуту Eventide
+            new KeyValuePair<int, string>(13, "0.15.0.0"),  // Nell's Diner, по патчноуту; не проверено
+            new KeyValuePair<int, string>(14, "0.21.0.0"),  // TestLevel в 0.21; раньше не проверено
+        };
+
+        /// <summary>
+        /// One int entry of saveData.txt (generation B) for string.Format({0} key, {1} value). null: format not checked yet,
+        /// the launcher then only changes entries the game already wrote.
+        /// </summary>
+        public static readonly string BIntEntry = null;
+
+        public static bool KnowsMap(GameVersion v, int map)
+        {
+            if (map < 0) return false;
+            foreach (KeyValuePair<int, string> m in MapsSince)
+            {
+                if (m.Key != map) continue;
+                GameVersion since = Find(m.Value);
+                return since != null && v.SortDate >= since.SortDate;
+            }
+            return false;
+        }
+
         static GameVersion V(string name, string date, string build, string manifest, string description)
         {
             GameVersion v = new GameVersion();

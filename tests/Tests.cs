@@ -19,7 +19,7 @@ using PhasmoLauncher;
 /// Launcher tests. Everything that changes a save works on a copy of the save folder in the work folder
 /// and on the test key HKCU\Software\PhasmoLauncherTest. The real save and game key are only read (and the save not even that).
 /// </summary>
-static class Tests
+static partial class Tests
 {
     static string work;          // test work folder
     static string tablePath;     // "Версии и манифесты Phasmophobia.md"
@@ -52,6 +52,7 @@ static class Tests
             else if (args[i] == "--table" && i + 1 < args.Length) tablePath = args[++i];
             else if (args[i] == "--save-source" && i + 1 < args.Length) saveSource = args[++i];
             else if (args[i] == "--screenshots" && i + 1 < args.Length) screenshots = args[++i];
+            else if (args[i] == "--only" && i + 1 < args.Length) only = args[++i];
         }
         if (saveSource == null) saveSource = NewestBackup(Path.Combine(phasmo, "save-backups"));
         Console.WriteLine("Рабочая папка: " + work);
@@ -71,6 +72,7 @@ static class Tests
         Run("Свои «лучшие»: первый запуск, сохранение, пустой список", TestFavorites);
         Run("Steam: готовность после запуска по его логам", TestSteamReadyLogs);
         Run("registry.txt: все типы значений туда и обратно, порча файла", TestRegFile);
+        RunSaveTests();
         Run("Сейв версии: туда и обратно, два сейва одной версии", TestRoundTrip);
         Run("Сейв версии: обрыв в каждой точке подмены (с настройками и пустой)", TestSwapInterrupts);
         Run("Сейв версии: обрыв в каждой точке возврата", TestReturnInterrupts);
@@ -102,8 +104,11 @@ static class Tests
         return failed == 0 ? 0 : 1;
     }
 
+    static string only;          // --only <text>: run just the tests whose name contains it
+
     static void Run(string name, Action test)
     {
+        if (only != null && name.IndexOf(only, StringComparison.OrdinalIgnoreCase) < 0) return;
         Console.WriteLine();
         Console.WriteLine("== " + name);
         try

@@ -1,6 +1,6 @@
 @echo off
 rem Builds and runs the tests. They don't touch the game save or registry: they work on a copy and on HKCU\Software\PhasmoLauncherTest.
-rem Arguments go to Tests.exe: --work <folder>  --screenshots <folder>
+rem Arguments go to Tests.exe: --work <folder>  --screenshots <folder>  --only <part of a test name>
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -11,7 +11,7 @@ set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 "%CSC%" /nologo /target:exe /platform:anycpu /warn:4 /warnaserror+ /codepage:65001 /out:bin\Tests.exe ^
   /r:bin\PhasmoLauncher.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  Tests.cs
+  Tests.cs TestsSave.cs
 if errorlevel 1 exit /b 1
 rem two game stubs (no window) for the end-to-end session and shim tests
 if not exist bin\stub-old mkdir bin\stub-old
