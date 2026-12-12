@@ -452,6 +452,8 @@ static partial class Tests
               "«Новая игра (бомж)»: файл уровня 1, не пустая папка");
         // a file of a few keys made 0.8.1.7 take its cloud backup (12.12): D kinds are a copy of the main save
         Check(tn.Has("diedAmount") && ts.Has("diedAmount") && tn.GetInt("LighterInventory") == 0, "D: «бомж» и «666» — копия основного, предметы обнулены");
+        // 0.8.1.7 shows the larger of Level and myTotalExp / 100 (12.12: a copy with myTotalExp 178140 showed 1781)
+        Check(tn.GetInt("myTotalExp") == 100 && ts.GetInt("myTotalExp") == 66600, "D: myTotalExp вместе с уровнем");
         SaveSlot s2 = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, false);
         Check(s2.Id != s.Id && s2.Name != s.Name, "второй «Стандартный» — своё имя: " + s2.Name);
 

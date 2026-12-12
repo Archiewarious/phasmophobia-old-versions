@@ -119,7 +119,7 @@ namespace PhasmoLauncher
                 if (g == SaveGen.D)
                 {
                     Es3Text t = new Es3Text(text);
-                    t.SetInt(Catalog.LevelKeyD, old.Level, true);
+                    SaveKinds.SetLevelD(t, old.Level);
                     text = t.Text;
                 }
                 else text = SetCommon(g, text, old.Exp, old.Money, old.Items, f);
@@ -139,7 +139,7 @@ namespace PhasmoLauncher
                     t.SetInt("Prestige", 0, true);
                     t.SetInt("Experience", 0, true);
                     t.SetInt("PlayersMoney", StdMoney, true);
-                    t.SetInt(Catalog.LevelKeyD, Std, true);
+                    SaveKinds.SetLevelD(t, Std);
                     text = t.Text;
                 }
                 else text = SetCommon(g, text, Std * 100L, StdMoney, items, f);
@@ -155,7 +155,7 @@ namespace PhasmoLauncher
                 t.SetInt("Prestige", 0, true);
                 t.SetInt("PlayersMoney", 0, true);
                 t.SetInt("Experience", 0, true);
-                t.SetInt(Catalog.LevelKeyD, 1, true);
+                SaveKinds.SetLevelD(t, 1);
                 SaveAdapter.WriteFile(path, g, t.Text, null);
             }
             // B and C «Новая игра»: an empty folder, the game creates its file with level 1
@@ -164,6 +164,16 @@ namespace PhasmoLauncher
         static string Empty(SaveGen g)
         {
             return g == SaveGen.B ? "{\"StringData\":[],\"IntData\":[],\"FloatData\":[],\"BoolData\":[]}" : "{\n}";
+        }
+
+        /// <summary>
+        /// D level: Level, and myTotalExp (level × 100) if the save has it. 0.8.1.7 shows the larger of the two:
+        /// a copy of the main save with Level 1 and myTotalExp 178140 showed level 1781 (12.12).
+        /// </summary>
+        public static void SetLevelD(Es3Text t, long level)
+        {
+            t.SetInt(Catalog.LevelKeyD, level, true);
+            t.SetInt("myTotalExp", level * 100, false);
         }
 
         /// <summary>Test hook: called with "fill" before a new save is filled.</summary>
@@ -403,7 +413,7 @@ namespace PhasmoLauncher
                         t.SetInt("myTotalExp", level * 100, true);
                         break;
                     case SaveGen.D:
-                        t.SetInt(Catalog.LevelKeyD, level, true);
+                        SaveKinds.SetLevelD(t, level);
                         break;
                     default:
                         long old = t.GetInt("NewLevel") ?? 0;
