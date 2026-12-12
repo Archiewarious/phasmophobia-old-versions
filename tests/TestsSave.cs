@@ -19,7 +19,7 @@ static partial class Tests
         Run("Fit: престиж, уровень 0.9, призраки и карты, которых нет в версии", TestFit);
         Run("Новый сейв: «Мой прогресс», «Стандартный 666», «Новая игра (бомж)»; обрыв до переименования", TestCreateKind);
         Run("Перед запуском: «Мой прогресс» 0.9+ берётся из основного заново, основной не меняется", TestBeforeLaunch);
-        Run("«Изменить»: пределы, edit-backup, «Мой прогресс» 0.9+ правится в копию", TestSaveEdit);
+        Run("«Изменить»: пределы, правка всегда в новую копию, оригинал не тронут", TestSaveEdit);
         Run("last-session.ini: запись и чтение", TestSessionRecord);
         Run("Сквозная статистика: туда и обратно, прибавка, бэкап основного", TestStatsRoundTrip);
         Run("Сквозная статистика: обрыв на журнале, после записи, чужая правка, выключено", TestStatsCrash);
@@ -535,14 +535,15 @@ static partial class Tests
         string bd = FitBuildD();
         GameVersion v08 = Catalog.Find("0.8.1.7");
         SaveSlot s = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, true);
+        byte[] sBefore = File.ReadAllBytes(Path.Combine(s.GameDir, SaveAdapter.FileDE));
         string id = SaveEdit.Apply(l, v08, bd, s.Id, 100, 0, 500);
-        Check(id == s.Id, "D: правится сам сейв");
-        Es3Text t = ReadEs3(s.GameDir);
-        Check(t.GetInt("Level") == 100 && t.GetInt("PlayersMoney") == 500 && t.GetInt("LighterInventory") == 666, "уровень и деньги, предметы на месте");
-        string eb = Path.Combine(s.Dir, "edit-backup");
-        Check(Directory.GetFiles(eb).Length == 1, "прежний файл в edit-backup");
-        SaveEdit.Apply(l, v08, bd, s.Id, 100, 0, 500);
-        Check(Directory.GetFiles(eb).Length == 1, "та же правка — без новой копии");
+        Check(id != s.Id && BytesEqual(sBefore, File.ReadAllBytes(Path.Combine(s.GameDir, SaveAdapter.FileDE))), "D: сам сейв не тронут, правка в новой копии");
+        SaveSlot sc = Slots.Find(l, v08.Name, id);
+        Check(sc.Name == "Копия «" + s.Name + "»" && Slots.CurrentId(l, v08.Name) == id, "копия «" + sc.Name + "» выбрана");
+        Es3Text t = ReadEs3(sc.GameDir);
+        Check(t.GetInt("Level") == 100 && t.GetInt("myTotalExp") == 10000 && t.GetInt("PlayersMoney") == 500 && t.GetInt("LighterInventory") == 666, "уровень и деньги, предметы на месте");
+        int slotsNow = Slots.List(l, v08.Name).Count;
+        Check(SaveEdit.Apply(l, v08, bd, id, 100, 0, 500) == id && Slots.List(l, v08.Name).Count == slotsNow, "те же цифры — новой копии нет");
 
         GameVersion v09 = Catalog.Find("0.9.6.1");
         Check(SaveEdit.Check(v09, SaveGen.E, 1000, 0, 0) != null && SaveEdit.Check(v09, SaveGen.E, 999, 21, 0) != null

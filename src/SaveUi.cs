@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -391,8 +391,8 @@ namespace PhasmoLauncher
                 ResetSlots();
                 progressCache.Clear();
                 CloseModal();
-                if (id != editSlot) ShowNotice("«Мой прогресс» берётся из актуальной перед каждым запуском, поэтому новые цифры записаны в копию «" +
-                                               (SlotById(v.Name, id) != null ? SlotById(v.Name, id).Name : id) + "». Она выбрана.", false);
+                if (id != editSlot) ShowNotice("Новые цифры записаны в новый сейв «" +
+                                               (SlotById(v.Name, id) != null ? SlotById(v.Name, id).Name : id) + "», он выбран. Прежний сейв не изменён.", false);
             }
             catch (Exception ex)
             {

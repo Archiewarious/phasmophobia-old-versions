@@ -506,7 +506,7 @@ The game changed its save four times. A version reads only its own generation; t
 
 - **First run.** 0.9+ gets «Мой прогресс» at once: an empty save there is replaced from the game's own cloud backup. Older versions ask: «Мой прогресс» (only if the main save still has pre-prestige `Level`/`myTotalExp`), «Стандартный 666» (level 666, 666 666 $, 666 of every item the version knows), «Новая игра (бомж)» (B and C: an empty folder). In D both «666» and «бомж» are a copy of the main save with only the progress set (level, experience, money, prestige, items): 0.8.1.7 takes its own cloud backup instead of an empty folder, and instead of a file of a few keys it fails to load (checked 12.12). The file is filled while the save is still `.new-<id>`: it appears ready or not at all.
 - **Fit**, right before every launch: prestige above what the version knows is cut (0 before 0.9, 20 before 0.17), `PrestigeIndex` ≤ `Prestige`, the level of 0.9.x ≤ 999 (experience 0); ghosts the build doesn't know and maps that didn't exist yet are removed from the statistics dictionaries. What changed goes to the log and to the line above the card.
-- **«Мой прогресс» of 0.9+** takes the main `SaveFile.txt` (and the game's `.bac`) again before every launch, then Fit. «Изменить» on it writes into a new copy instead, because the next launch would overwrite the edit.
+- **«Мой прогресс» of 0.9+** takes the main `SaveFile.txt` (and the game's `.bac`) again before every launch, then Fit. «Изменить» never changes a save itself, this one included: the numbers go into a new copy «Копия «X»», which becomes the selected save; the same numbers change nothing.
 
 ### 16.3 Settings from the current version
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -367,9 +367,9 @@ namespace PhasmoLauncher
         }
 
         /// <summary>
-        /// Writes the numbers into the save (previous file into edit-backup). «Мой прогресс» of 0.9+ is rebuilt from the
-        /// main save before every launch, so the edit goes into a new copy «Копия «Мой прогресс»», which becomes the selected save.
-        /// Returns the id of the save that got the numbers.
+        /// Never changes the save itself: the numbers go into a new copy «Копия «X»», which becomes the selected save
+        /// (the owner's rule, 13.12: an edit must not overwrite a save). The same numbers change nothing.
+        /// Returns the id of the save that has the numbers.
         /// </summary>
         public static string Apply(SaveLayout L, GameVersion v, string buildDir, string slotId, long level, long prestige, long money)
         {
@@ -381,21 +381,26 @@ namespace PhasmoLauncher
             {
                 SaveSlot s = Slots.Find(L, v.Name, slotId);
                 if (s == null) throw new IOException("Сейва больше нет.");
-                if (s.From == SaveKinds.Progress && f.Gen == SaveGen.E)
-                {
-                    SaveSlot copy = Slots.CreateCopy(L, v.Name, s.Id, true);
-                    Log.Write("«" + s.Name + "» берётся из актуальной перед каждым запуском: правка ушла в «" + copy.Name + "»");
-                    s = copy;
-                }
-                Write(s, f, level, prestige, money);
-                return s.Id;
+                string path = Path.Combine(s.GameDir, SaveAdapter.FileOf(f.Gen));
+                string text = Compose(path, f.Gen, level, prestige, money);
+                if (File.Exists(path) && Decoded(path, f.Gen) == text) return s.Id;   // the same numbers: nothing to do
+                // the original stays as it was: the numbers go into a new copy, which becomes the selected save
+                SaveSlot copy = Slots.CreateCopy(L, v.Name, s.Id, true);
+                Log.Write("Изменить «" + s.Name + "»: новые цифры записаны в копию «" + copy.Name + "», оригинал не тронут");
+                Write(copy, f, level, prestige, money);
+                return copy.Id;
             });
         }
 
-        static void Write(SaveSlot s, BuildFacts f, long level, long prestige, long money)
+        static string Decoded(string path, SaveGen g)
         {
-            SaveGen g = f.Gen;
-            string path = Path.Combine(s.GameDir, SaveAdapter.FileOf(g));
+            try { return SaveAdapter.Decode(g, File.ReadAllBytes(path)); }
+            catch (InvalidDataException) { return null; }
+        }
+
+        /// <summary>The save's text with the new numbers (the file as it is, or an empty save).</summary>
+        static string Compose(string path, SaveGen g, long level, long prestige, long money)
+        {
             string text = File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : (g == SaveGen.B ? "{\"StringData\":[],\"IntData\":[],\"FloatData\":[],\"BoolData\":[]}" : "{\n}");
             if (g == SaveGen.B)
             {
@@ -427,6 +432,14 @@ namespace PhasmoLauncher
                 t.SetInt("PlayersMoney", money, true);
                 text = t.Text;
             }
+            return text;
+        }
+
+        static void Write(SaveSlot s, BuildFacts f, long level, long prestige, long money)
+        {
+            SaveGen g = f.Gen;
+            string path = Path.Combine(s.GameDir, SaveAdapter.FileOf(g));
+            string text = Compose(path, g, level, prestige, money);
             Directory.CreateDirectory(s.GameDir);
             if (SaveAdapter.WriteFile(path, g, text, Path.Combine(s.Dir, "edit-backup")))
                 Log.Write("Сейв «" + s.Name + "» изменён: ур. " + level + (g == SaveGen.E ? ", престиж " + prestige : "") + ", деньги " + money);
