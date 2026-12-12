@@ -868,12 +868,13 @@ static partial class Tests
     static void TestReport()
     {
         string s = PhasmoLauncher.Report.Scrub("C:\\Users\\Ivan\\AppData\\LocalLow x C:/Users/Ivan/y Ivan ivanov IVAN 76561198012345678 UnityID: 7f3a-11 player_id\":\"abc123\" " +
-                                "session_token=tok9 ip 85.12.33.4 версия 0.8.1.7 и 0.21.0.1 ПК DESKTOP-Q1", "C:\\Users\\Ivan", "Ivan", "DESKTOP-Q1");
+                                "session_token=tok9 ip 85.12.33.4 версия 0.8.1.7 и 0.21.0.1 ПК DESKTOP-Q1 Steam\\userdata\\55219999\\7", "C:\\Users\\Ivan", "Ivan", "DESKTOP-Q1");
         Info(s);
         Check(!s.Contains("Ivan\\") && s.Contains("%USERPROFILE%\\AppData") && s.Contains("%USERPROFILE%/y"), "путь профиля");
         Check(!s.Contains(" Ivan ") && s.Contains("%USERNAME% ivanov") && !s.Contains("IVAN"), "имя пользователя словом, не частью слова");
         Check(!s.Contains("76561198012345678") && !s.Contains("7f3a-11") && !s.Contains("abc123") && !s.Contains("tok9") && !s.Contains("85.12.33.4"),
               "Steam ID, UnityID, player_id, токен, IP");
+        Check(!s.Contains("55219999") && s.Contains("userdata\\<SteamID>\\7"), "номер аккаунта в Steam\\userdata");
         Check(s.Contains("0.8.1.7") && s.Contains("0.21.0.1") && s.Contains("%COMPUTERNAME%"), "версии игры остались, имя ПК убрано");
 
         List<string> slice = PhasmoLauncher.Report.LogSlice("2026-12-12 10:00:00 [окно] a\n2026-12-12 12:00:00 [сеанс] b\n  продолжение\n2026-12-12 14:00:00 [окно] c\n",

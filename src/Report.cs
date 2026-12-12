@@ -30,6 +30,7 @@ namespace PhasmoLauncher
         // ------------------------------------------------------------ scrubbing
 
         static readonly Regex SteamId = new Regex("7656119[0-9]{10}");
+        static readonly Regex SteamAccount = new Regex("(userdata[\\\\/])[0-9]+", RegexOptions.IgnoreCase);   // Steam\userdata\<account id>
         static readonly Regex UnityId = new Regex("(UnityID:?\\s*)[^\\s,;]+", RegexOptions.IgnoreCase);
         static readonly Regex Tokens = new Regex("((?:player_id|playerId|session_token|sessionToken|access_token)[\"']?\\s*[:=]\\s*[\"']?)[^\\s,;\"']+", RegexOptions.IgnoreCase);
         static readonly Regex Ip = new Regex("\\b([1-9][0-9]{0,2})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\b");
@@ -46,6 +47,7 @@ namespace PhasmoLauncher
             text = UnityId.Replace(text, "$1<UnityID>");
             text = Tokens.Replace(text, "$1<скрыто>");
             text = SteamId.Replace(text, "<SteamID>");
+            text = SteamAccount.Replace(text, "$1<SteamID>");
             text = Ip.Replace(text, "<IP>");
             foreach (string name in new[] { user, machine })
                 if (!string.IsNullOrEmpty(name) && name.Length >= 3)
@@ -141,12 +143,12 @@ namespace PhasmoLauncher
             head.Append("Видеокарта: ").Append(g.Gpu ?? "не видно в логе").Append(" · Онлайн: ");
             string online = g.OnlineText();
             head.Append(online.Length > 0 ? online : "не определено").Append('\n');
+            string st;
+            if (r.Extra.TryGetValue("stats", out st)) head.Append(st).Append('\n');   // not a problem by itself; a failed transfer says so
 
             List<string> problems = new List<string>();
             if (g.Rejected != null) problems.Add(g.Rejected);
             if (g.FromCloud) problems.Add("Игра взяла сейв из облака (RevertToCloudBackup)");
-            string st;
-            if (r.Extra.TryGetValue("stats", out st)) problems.Add(st);
             foreach (string e in g.Errors) problems.Add(e);
             if (g.ErrorCount > 0) problems.Add("Всего строк с Exception: " + g.ErrorCount);
 
