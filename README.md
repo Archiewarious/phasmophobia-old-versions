@@ -2,7 +2,7 @@
 
 **English** | [Русский](README.ru.md)
 
-**Version 0.1** · Windows 10/11 · free, MIT License
+**Version 0.2** · Windows 10/11 · free, MIT License
 
 A launcher for anyone who wants to play an old version of Phasmophobia. It downloads any past version of the game through Steam, runs it, and then puts everything back. Your current version, main save and progress stay safe.
 
@@ -10,6 +10,10 @@ A launcher for anyone who wants to play an old version of Phasmophobia. It downl
 - One-click download of any version through Steam, to the drive you choose.
 - Every old version has its own saves, as many as you like: a new empty one, a copy of your main save, or a copy of another save.
 - Your main save and game settings are set aside before you play and restored when the game closes.
+- The first time you play a version, you choose its save: your own progress, a ready "666" save (level 666, money and every item), or a fresh start. Old versions get the progress they can read: prestige and levels they didn't have are cut before every launch.
+- If you turn it on in Settings, statistics you earn in an old version (ghosts, photos, games played) are added to your main save. Sound, mouse and screen settings come from the current version.
+- If the game crashes or rejects the save, the launcher says so and prepares an error report with personal data removed.
+- The launcher updates itself from this page, and identical files of different versions are stored once.
 
 You need Windows 10 or 11 and Phasmophobia on Steam. Nothing else to install. The interface is in Russian.
 
@@ -54,6 +58,12 @@ When the game closes, everything runs in reverse: the progress and settings of t
 
 Saves of old versions are in `AppData\LocalLow\PhasmoLauncher\saves\<version>\`, one folder per save. A deleted save goes to the Windows Recycle Bin.
 
+What changes inside save files:
+
+- **Old version's save.** Right before every launch, prestige, levels, ghosts and maps the version doesn't know are cut, otherwise the game would throw the save away. «Изменить» (Edit) on a save sets level, money and items by hand; the previous file goes to the save's `edit-backup` folder.
+- **Main save.** Only one thing is written into it: statistics counters grown in an old version are added to it after the game (a zip backup first). Level, money and items never go back. Off by default; turned on in Settings: «Переносить статистику в актуальную версию».
+- **Returning a backup.** Settings → «Резервные копии» (Backups) shows each copy with its level and money and puts it back with one button. The save it replaces goes to `AppData\LocalLow\PhasmoLauncher\replaced`.
+
 ## Steam Cloud
 
 If Steam Cloud is on for Phasmophobia, Steam would upload the old version's save to the cloud in place of your main save when the game closes. So before an old version starts, the launcher turns Steam Cloud off for Phasmophobia: it closes Steam, changes the setting and starts Steam again (1–2 minutes).
@@ -65,8 +75,13 @@ If the checkbox under the Play button («Автоматически возвра
 - **Steam Cloud.** «Настройки» (Settings) → «Облако Steam для Phasmophobia» → «Включить» (Turn on). Or in Steam itself: Library → Phasmophobia → Properties → General → Steam Cloud.
 - **Main save.** It always comes back on its own after the game or on the launcher's next start. Copies are in `AppData\LocalLow\PhasmoLauncher\backups`.
 - **Launch through Steam** (if you turned it on in Settings). Click «Выключить» (Turn off) in the same place and clear the line in Steam: Phasmophobia → Properties → General → Launch Options. Then delete the `<Steam folder>\PhasmoLauncher` folder.
+- **Statistics in the main save.** Settings → «Резервные копии» → «Вернуть» (Restore) on the copy named «перед статистикой из …».
 - **Downloaded versions.** The «Удалить версию» (Delete version) button in the launcher, or the `PhasmoLauncher\builds` folder on the chosen drive.
 - **The whole launcher.** Close the game and the launcher, then delete `PhasmoLauncher.exe` and the `AppData\LocalLow\PhasmoLauncher` folder. That folder holds the saves of old versions and backups of your main save, so keep a copy if you still need them.
+
+## Updates
+
+On start the launcher checks the latest release here (a single request, 3 seconds at most). If there is a newer one, the status bar shows «Доступна X — Обновить». The update starts only when you click it: the new exe is downloaded, its SHA-256 is compared with the release's `.sha256` file, and the launcher restarts. The previous exe is kept as `PhasmoLauncher.exe.old` until the next start.
 
 ## Building from source
 
@@ -79,6 +94,8 @@ build.cmd
 `PhasmoLauncher.exe` appears next to `build.cmd`. Any `*.ttf` fonts placed in `fonts\` are embedded in the exe; without them the window uses system fonts. An exe built on your own PC does not trigger SmartScreen.
 
 Tests: `tests\run-tests.cmd`. They work on a copy of a save and on the test key `HKCU\Software\PhasmoLauncherTest` and never touch the real save. The tests need the version table and a save backup. By default they look one folder above the repository (`Версии и манифесты Phasmophobia.md` and `save-backups\`); the paths can also be passed: `tests\run-tests.cmd --table <table file> --save-source <save folder>`.
+
+A release is prepared by `release.cmd`: it runs the tests and puts the exe and its `PhasmoLauncher.exe.sha256` into `dist\`. It publishes nothing.
 
 The internals are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 

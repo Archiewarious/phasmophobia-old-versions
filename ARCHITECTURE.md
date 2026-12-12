@@ -61,6 +61,14 @@ Launcher data is per Windows user. It sits on the same drive as the game save, s
     parked\                                the main save while an old version runs
     backups\<date time> перед 0.16.1.2.zip       the last 10 are kept
     backups\переход\                       zip of everything from the old layout, made before migration; never pruned
+    last-session.ini                       the last session: version, save, result, what Fit changed, exit code, problems (16.5)
+    stats.ini                              an unfinished statistics transfer into the main save; no file = none (16.4)
+    restore.ini                            an unfinished return of the main save from a backup; no file = none (16.7)
+    .restore-<id>\                         a backup being unpacked; removed if restore.ini doesn't name it
+    replaced\<date time>\                  the main save that a returned backup replaced; never deleted by the launcher
+    online.ini                             what own sessions showed about online, per version (16.8)
+    status.json                            cached copy of the repository's status.json (16.8)
+    reports\<date time> <version>.zip      «Отчёт об ошибке» archives (16.5)
     log.txt
 HKCU\SOFTWARE\Kinetic Games\
   Phasmophobia                             live game settings
@@ -74,7 +82,8 @@ On every drive that holds builds:
 ```
 <Steam library>\PhasmoLauncher\            or X:\PhasmoLauncher if the drive has no Steam library
   library.ini                              marker: builds are found again even after a Windows reinstall
-  builds\0.16.1.2\                         the build plus build.ini (version, manifest, size, download date)
+  builds\0.16.1.2\                         the build plus build.ini (version, manifest, size, download date;
+                                           [save]: the save generation found in the code, cached; [dedup]: hard-link pass done, own bytes)
   _download\                               Steam writes here during a download
 ```
 
@@ -446,6 +455,7 @@ What is covered:
 11. **Cloud restore race.** While the cloud-back mutex is held, the shim and the session refuse to start an old version.
 12. **Sources and exe.** Every P/Invoke in the built exe is read by reflection: neither the method name nor the `DllImport` `EntryPoint` contains `RenameKey`. The exe bytes contain no "RenameKey" (ASCII or UTF-16), no `GetProcAddress`, `LoadLibrary` or `GetDelegateForFunctionPointer`. In the sources "RenameKey" appears only in comments.
 13. **Screenshots** of every screen, for visual review.
+14. **Save formats (0.2).** ES3 and `saveData.txt` encrypt and decrypt byte for byte (a real save is read from `--save-source`, never copied into the repository); point edits keep the rest of the text; a repeated key is refused. The generation is found from build strings on synthetic builds and, read-only, on the downloaded ones (0.8.1.7: D, 36 of 38 counters, exactly six unknown ghosts). Fit, the three kinds of a new save (with an interruption before the final rename), «Мой прогресс» of 0.9+ taken again before a launch, «Изменить» with its limits, the statistics transfer with interruptions at the journal and after the write and a foreign change, settings from the current version, the game log and the error report (no personal data, at most 3500 characters), returning a backup with interruptions, updates without network, online status and hard links.
 
 The tests need the version table and a save backup. By default they are looked up one folder above the repository; the paths can be passed as `--table` and `--save-source`.
 
@@ -466,12 +476,72 @@ The tests need the version table and a save backup. By default they are looked u
 - No resume: closing Steam in the middle of a 30 GB download means starting over.
 - The console and launch options are part of Steam's UI, and Valve may change them.
 - Kinetic Games may shut old versions out of the Photon servers.
+- **Writing into the main save** (statistics, 16.4) is new in 0.2. It is limited to statistics counters, always after a backup and through a journal, and can be turned off.
+- **Hard links** (16.9): if something writes inside a build's file in place (a mod, an antivirus "repair"), every linked build changes. The game itself doesn't modify its files.
 
 ## 15. Not included, could be added
 
 - Moving a build to another drive. That is a 20–47 GB copy, so only as a separate button.
 - Updating the version list without rebuilding. The list is compiled into the exe.
 - Running an old build from the real game folder (swap `common\Phasmophobia` for a junction during the game), in case some version's multiplayer ever needs it.
+
+## 16. Save formats and the 0.2 features
+
+The game changed its save four times. A version reads only its own generation; the launcher works with each in its own format and never converts a whole file: it edits single values in the decrypted text and writes the file back.
+
+| Generation | Versions | File | Encryption | Progress |
+|---|---|---|---|---|
+| B | 2020 | `saveData.txt` | XOR of UTF-16 code units with a fixed key, stored as UTF-8 | `myTotalExp`, `PlayersMoney` in `IntData` records |
+| C | ~0.6 | `SaveFile.es3` | ES3: AES-128-CBC, IV = first 16 bytes, PBKDF2-SHA1 (100 iterations, salt = IV) | `myTotalExp`, `PlayersMoney`, `*Inventory` |
+| D | 0.7–0.8 | `SaveFile.txt` | ES3 | `Level`, `Experience`, `PlayersMoney`, `*Inventory`, statistics |
+| E | 0.9+ | `SaveFile.txt` | ES3 | `NewLevel`, `Prestige`, `PrestigeIndex`, … |
+
+### 16.1 SaveAdapter
+
+- **Detect(build)** reads the build's own code: `global-metadata.dat` (IL2CPP, literals back to back) or `Assembly-CSharp.dll` (Mono, UTF-16 user strings). The generation follows from the strings: `NewLevel` → E, `SaveFile.txt` → D, `SaveFile.es3` → C, `saveData.txt` → B. The same scan lists which of the 38 statistics counters, the three dictionaries and the `*Inventory` items the version knows, and which ghost names exist in its code (an identifier lies between zero bytes: `\0Gallu\0`). About 0.5 s per build; the result is cached in `build.ini` `[save]` with the code file's size and time. Nothing is written into Steam's own install.
+- **Point edits.** `Es3Text` finds a key with a regex and replaces only its value (int, float with the shortest round-trip text, a dictionary body keeping its key style). A key that occurs twice is an error, not a guess. `saveData.txt` gets new entries in the game's own layout `{"Key":"…","Value":N}`. Item keys are the ones found in the build: 2020-09 spells two of them as the game wrote them, `CrucifixNnventory` and `DSLRDameraInventory`.
+- **Writing.** The new text is encrypted, decrypted again and compared, written to `.launcher-tmp` with a flush, checked once more and swapped in with `File.Replace`. An unchanged text is not written. The previous file goes to `<save>\edit-backup\` (the last 10).
+
+### 16.2 New saves and Fit
+
+- **First run.** 0.9+ gets «Мой прогресс» at once: an empty save there is replaced from the game's own cloud backup. Older versions ask: «Мой прогресс» (only if the main save still has pre-prestige `Level`/`myTotalExp`), «Стандартный 666» (level 666, 666 666 $, 666 of every item the version knows), «Новая игра (бомж)» (B and C: an empty folder). In D both «666» and «бомж» are a copy of the main save with only the progress set (level, experience, money, prestige, items): 0.8.1.7 takes its own cloud backup instead of an empty folder, and instead of a file of a few keys it fails to load (checked 12.12). The file is filled while the save is still `.new-<id>`: it appears ready or not at all.
+- **Fit**, right before every launch: prestige above what the version knows is cut (0 before 0.9, 20 before 0.17), `PrestigeIndex` ≤ `Prestige`, the level of 0.9.x ≤ 999 (experience 0); ghosts the build doesn't know and maps that didn't exist yet are removed from the statistics dictionaries. What changed goes to the log and to the line above the card.
+- **«Мой прогресс» of 0.9+** takes the main `SaveFile.txt` (and the game's `.bac`) again before every launch, then Fit. «Изменить» on it writes into a new copy instead, because the next launch would overwrite the edit.
+
+### 16.3 Settings from the current version
+
+After the save's `registry.txt` is loaded into the live key, values from a white list are copied from `[parked]` (the main key) as they are: sound and voice, mouse and controls, Unity's screen values, and the language for 0.8+ only. Unity names a value `<name>_h<hash of the name>`, so a setting has the same name in every version. Lists whose items differ between versions (resolution index, quality, `Custom.*`), progress, identity, `EULA` and key bindings are never copied. The merged set is written and compared like any other. Settings checkbox, on by default.
+
+### 16.4 Statistics both ways
+
+- **Before a launch** (D and E): the counters the version knows and the dictionaries filtered by Fit are written from the main save over the version's own; what was written is kept in `<save>\stats-start.txt`.
+- **After the game**, when the main save is back: what grew since `stats-start.txt` (decreases are skipped) is added to the main save — added, not overwritten, so games played meanwhile on another PC are not lost. Before that a backup `перед статистикой из <version>`, then `stats.ini` with the main save's hash before and after, then the usual tmp → flush → check → replace.
+- **Not this session's game:** if the game's log says it took its cloud backup («Successfully reverted to backup»), nothing is transferred. The current state is read with the same filter as the start, so ghosts and maps the version doesn't know never count as new.
+- **Interrupted:** hash = after → clean up; = before → apply again from the journal; anything else → do nothing and say so. `stats-start.txt` is removed after a transfer, so a difference is never added twice.
+- This is the only write to the main save, and only statistics: level, experience, prestige, money and items never go back. Settings checkbox, off by default.
+
+### 16.5 Game log and the error report
+
+- After a session the game's `Player.log` (in `<save>\game\` after the return), Unity's crash folder made during the session and the exit code are read. `GameLog.Analyze` is a pure function looking for message text (method names are obfuscated in newer builds): server and region, own room, other players, offline room, `HACKER DETECTED`, `RevertToCloudBackup`, exceptions with two stack lines (repeats glued), the GPU. No sign means "unknown", not "broken".
+- A problem (crash, rejected save, save from the cloud, error exit, session error) is the line above the card with «Отчёт об ошибке». The report is a text under 3500 characters for one Telegram message and `reports\<date> <version>.zip` with the logs of the session, `slot.ini`, `build.ini`, `last-session.ini` and, only if ticked, the save. The profile path, user and computer names, UnityID, player ids and tokens, Steam IDs and IP addresses are removed from everything before it is shown. Nothing is sent.
+
+### 16.6 After the game
+
+No separate screen: the card of the version opens with one line on top — where the progress went, what Fit changed, the statistics transfer, a problem if any — and the cloud restore status.
+
+### 16.7 Returning the main save from a backup
+
+The backups window shows level, prestige and money from `SaveFile.txt` inside each zip, read in memory. Returning (only with no session, swap or game): the current save goes into a backup `перед возвратом`; the zip is unpacked into `<data>\.restore-<id>\` and `SaveFile.txt` is checked; `restore.ini`; the live folder is renamed to `replaced\<date>`, the unpacked one into its place. After an interruption the renames are finished or the unpacked copy is removed. Settings are not returned.
+
+### 16.8 Card facts, online and updates
+
+- Under the description: progression (from the generation), which save (the selected one with its numbers, or what the first run will suggest), online.
+- **Online** comes from three sources, the freshest wins: own sessions (`online.ini`, from the game log), `status.json` of the repository (plain text, unknown fields skipped, notes cut), and what was checked at release time.
+- **Updates.** On start, in the background with a 3 s timeout: `HEAD releases/latest` without following the redirect; the version is the tag in `Location`. The same background step fetches `status.json`. A newer release shows «Доступна X — Обновить» in the status bar. The update runs only from that button: the exe and `PhasmoLauncher.exe.sha256` of the release are downloaded, the hash is checked, the running exe becomes `.old` (Windows allows renaming a running exe), the new one takes its name and starts. `.old` is removed on the next start or put back if the new exe is missing. Not during a game; a read-only folder gets the release page instead. `release.cmd` runs the tests and writes both files into `dist\`; the tag and the release are made by hand.
+
+### 16.9 Identical files once
+
+After a scan, in the background with low disk priority, each build of the launcher's `builds` folders gets one pass: a file with the same relative path and size in another build on the same drive is compared byte by byte, and if equal, a hard link to it is created under a temporary name and moved over the file with one rename. Steam's own install is never linked. «Удалить версию» counts only files with one name as freed; the card shows "своих N ГБ". Settings checkbox, on by default.
 
 ## Sources
 

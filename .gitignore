@@ -1,6 +1,7 @@
 # build output
 /PhasmoLauncher.exe
 /tests/bin/
+/dist/
 
 # local files that are not part of the source
 /screenshots/
