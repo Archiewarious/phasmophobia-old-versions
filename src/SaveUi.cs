@@ -208,7 +208,7 @@ namespace PhasmoLauncher
             float fh = Math.Max(48, c.ParaH(foot, ff, fw, 19.5f));
             float listH = choiceKinds.Count * RowH + (choiceKinds.Count - 1) * Gap;
             float dh = 32 + 16 + 18 + 36 + 18 + listH + 18 + fh + 32;
-            RectangleF d = Dialog(c, w, h, dh);
+            RectangleF d = Dialog(c, w, h, dh, dw);
             float x = d.X + 32, y = d.Y + 32;
             Label(c, "Первый запуск " + v.Name, Th.Accent, x, y + 8);
             y += 16 + 18;
@@ -420,7 +420,7 @@ namespace PhasmoLauncher
             float nh = c.ParaH(note, hf, iw, 19.5f);
             int rows = hasP ? 3 : 2;
             float dh = 32 + 16 + 18 + 36 + 22 + rows * 52 + 8 + 40 + 18 + nh + (editError != null ? 8 + 20 : 0) + 18 + 48 + 32;
-            RectangleF d = Dialog(c, w, h, dh);
+            RectangleF d = Dialog(c, w, h, dh, dw);
             float x = d.X + 32, y = d.Y + 32;
             Label(c, "Версия " + v.Name, Th.Accent, x, y + 8);
             y += 16 + 18;

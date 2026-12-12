@@ -1604,9 +1604,9 @@ namespace PhasmoLauncher
             BtnRight(c, "del:cancel", del.X - 12, y, 40, "Отмена", Kind.Ghost, Ico.None, delegate { delVersion = null; CloseModal(); });
         }
 
-        RectangleF Dialog(Canvas c, float w, float h, float dh)
+        /// <summary>A modal box dw wide (the caller lays its content out for the same width) and dh high, centered.</summary>
+        RectangleF Dialog(Canvas c, float w, float h, float dh, float dw)
         {
-            float dw = Math.Min(640, w - 40);
             RectangleF d = new RectangleF((w - dw) / 2, Math.Max(20, (h - dh) / 2), dw, dh);
             c.Box(d, Th.Panel, Th.Line2, 16);
             return d;
@@ -1649,10 +1649,12 @@ namespace PhasmoLauncher
             float fullH = dh;
             dh = Math.Min(dh, h - 40);
             settingsScroll = Math.Max(0, Math.Min(fullH - dh, settingsScroll));
-            RectangleF d = Dialog(c, w, h, dh);
+            RectangleF d = Dialog(c, w, h, dh, dw);
             int hot0 = hots.Count;
             GraphicsState gs = c.G.Save();
-            c.G.SetClip(d, CombineMode.Intersect);
+            bool scrolls = fullH > dh;
+            RectangleF view = scrolls ? new RectangleF(d.X, d.Y + 16, d.Width, d.Height - 32) : d;   // scrolled content stays off the rounded corners
+            c.G.SetClip(view, CombineMode.Intersect);
             float x = d.X + 32, y = d.Y + 32 - settingsScroll;
             c.Text("НАСТРОЙКИ", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18);
             y += 36 + 22;
@@ -1727,16 +1729,32 @@ namespace PhasmoLauncher
             Link(c, "set:wizard", x, y + 24, "Пройти первый запуск заново", delegate { OpenWizard(1, false); });
             BtnRight(c, "set:close", x + iw, y, 48, "Закрыть", Kind.Ghost, Ico.None, CloseModal);
             c.G.Restore(gs);
-            if (fullH <= dh) return;
-            // what scrolled out of the window can't be clicked through the overlay; a thin bar shows where we are
+            if (!scrolls) return;
+            // what scrolled out of the window can't be clicked through the overlay
             for (int i = hots.Count - 1; i >= hot0; i--)
             {
-                RectangleF r = RectangleF.Intersect(hots[i].R, d);
+                RectangleF r = RectangleF.Intersect(hots[i].R, view);
                 if (r.Width <= 0 || r.Height <= 0) hots.RemoveAt(i);
                 else hots[i].R = r;
             }
-            float track = d.Height - 32, bar = Math.Max(40, track * dh / fullH);
-            c.Fill(new RectangleF(d.Right - 8, d.Y + 16 + (track - bar) * settingsScroll / (fullH - dh), 4, bar), Th.Line2, 2);
+            // more below: the bottom fades out with a hint, and the bar shows where we are
+            if (settingsScroll < fullH - dh - 1)
+            {
+                RectangleF fade = new RectangleF(d.X + 1, view.Bottom - 56, d.Width - 2, 56);
+                using (LinearGradientBrush fb = new LinearGradientBrush(new PointF(0, fade.Y - 1), new PointF(0, fade.Bottom + 1), Color.FromArgb(0, Th.Panel), Th.Panel))
+                {
+                    ColorBlend cb = new ColorBlend();
+                    cb.Colors = new[] { Color.FromArgb(0, Th.Panel), Th.Panel, Th.Panel };   // solid under the hint
+                    cb.Positions = new[] { 0f, .55f, 1f };
+                    fb.InterpolationColors = cb;
+                    c.G.FillRectangle(fb, fade);
+                }
+                string more = "Ниже ещё ▾";
+                Font mf = Th.F(Face.Body, 13, 600);
+                c.Text(more, mf, Th.Text2, d.X + (d.Width - c.W(more, mf)) / 2, view.Bottom - 10);
+            }
+            float track = view.Height, bar = Math.Max(40, track * dh / fullH);
+            c.Fill(new RectangleF(d.Right - 9, view.Y + (track - bar) * settingsScroll / (fullH - dh), 5, bar), Th.Text3, 2.5f);
         }
     }
 }

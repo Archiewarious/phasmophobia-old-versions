@@ -98,7 +98,7 @@ namespace PhasmoLauncher
             float sh = c.ParaH(sub, hf, iw, 19.5f);
             float dh = Math.Min(h - 40, 32 + 36 + 14 + sh + 16 + 300 + 16 + 24 + (reportNote != null ? 8 + 20 : 0) + 18 + 48 + 32);
             float boxH = dh - (32 + 36 + 14 + sh + 16 + 16 + 24 + (reportNote != null ? 8 + 20 : 0) + 18 + 48 + 32);
-            RectangleF d = Dialog(c, w, h, dh);
+            RectangleF d = Dialog(c, w, h, dh, dw);
             float x = d.X + 32, y = d.Y + 32;
             c.Text("ОТЧЁТ ОБ ОШИБКЕ", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18);
             y += 36 + 14;

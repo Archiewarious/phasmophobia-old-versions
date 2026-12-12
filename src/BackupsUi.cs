@@ -88,7 +88,7 @@ namespace PhasmoLauncher
             float fixedH = 32 + 36 + 22 + 22 + 12 + 1 + nh + 16 + (backupsError != null ? 28 : 0) + 18 + 48 + 32;
             int fit = Math.Max(1, (int)((h - 40 - fixedH) / RowH));
             int rows = Math.Min(Math.Max(1, backupList.Count), fit);
-            RectangleF d = Dialog(c, w, h, fixedH + rows * RowH);
+            RectangleF d = Dialog(c, w, h, fixedH + rows * RowH, dw);
             float x = d.X + 32, y = d.Y + 32;
             c.Text("РЕЗЕРВНЫЕ КОПИИ ОСНОВНОГО СЕЙВА", Th.F(Face.Head, 28, 500), Th.Text, x, y + 18);
             y += 36 + 22;
