@@ -1,4 +1,4 @@
-# Phasmophobia Old Versions Launcher: architecture
+﻿# Phasmophobia Old Versions Launcher: architecture
 
 How the launcher works inside: where it keeps data, how it swaps saves, what happens after a crash or power loss, and how it deals with Steam. For using the launcher, see [README.md](README.md).
 
@@ -537,7 +537,9 @@ The backups window shows level, prestige and money from `SaveFile.txt` inside ea
 
 - Under the description: progression (from the generation), which save (the selected one with its numbers, or what the first run will suggest), online.
 - **Online** comes from three sources, the freshest wins: own sessions (`online.ini`, from the game log), `status.json` of the repository (plain text, unknown fields skipped, notes cut), and what was checked at release time.
-- **Updates.** On start, in the background with a 3 s timeout: `HEAD releases/latest` without following the redirect; the version is the tag in `Location`. The same background step fetches `status.json`. A newer release shows «Доступна X — Обновить» in the status bar. The update runs only from that button: the exe and `PhasmoLauncher.exe.sha256` of the release are downloaded, the hash is checked, the running exe becomes `.old` (Windows allows renaming a running exe), the new one takes its name and starts. `.old` is removed on the next start or put back if the new exe is missing. Not during a game; a read-only folder gets the release page instead. `release.cmd` runs the tests and writes both files into `dist\`; the tag and the release are made by hand.
+- **Updates.** On start, in the background with a 3 s timeout: `HEAD releases/latest` without following the redirect; the version is the tag in `Location`. The same background step fetches `status.json`. A newer release shows «Доступна X — Обновить» in the status bar. The update runs only from that button: the exe and `PhasmoLauncher.exe.sha256` of the release are downloaded, the hash is checked, the running exe becomes `.old` (Windows allows renaming a running exe), the new one takes its name and starts. `.old` is removed on the next start or put back if the new exe is missing. Not during a game or a version deletion; a read-only folder gets the release page instead. `release.cmd` runs the tests and writes both files into `dist\`; the tag and the release are made by hand.
+- **The new exe is started with `--updated`.** The old window still holds the single-instance mutex for a moment while it closes; without the flag the new exe would see "already running", bring the closing window forward and exit, leaving nothing open. With it, the new exe waits for the mutex up to 20 s (an abandoned mutex counts as taken).
+- **What keeps working later.** A redirect without a tag (the repository renamed or moved) is followed by hand, up to 4 hops; if there is still no tag, `api.github.com/repos/.../releases/latest` is asked for `tag_name`. Downloads follow redirects themselves. Every future release must keep this contract, or older launchers stop updating: tag `vX.Y.Z` (or `vX.Y.Z.W`), a normal release (not draft, not pre-release, so it is "latest"), assets named exactly `PhasmoLauncher.exe` and `PhasmoLauncher.exe.sha256`. 0.1.0 had no updater: its users move to 0.2.0 by hand.
 
 ### 16.9 Identical files once
 

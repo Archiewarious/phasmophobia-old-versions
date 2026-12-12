@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -34,8 +34,10 @@ namespace PhasmoLauncher
 
             // window: single instance
             bool first;
-            using (Mutex single = new Mutex(true, "PhasmoLauncher.Window", out first))
+            using (Mutex single = new Mutex(true, WindowMutex, out first))
             {
+                // after an update the previous window is still closing: wait for it instead of bringing it forward
+                if (!first && Array.IndexOf(args, Updater.UpdatedArg) >= 0) first = WaitWindowLock(single, 20000);
                 if (!first)
                 {
                     IntPtr h = Native.FindWindow(null, MainForm.AppTitle);
@@ -50,6 +52,15 @@ namespace PhasmoLauncher
                 GC.KeepAlive(single);
             }
             return 0;
+        }
+
+        public const string WindowMutex = "PhasmoLauncher.Window";
+
+        /// <summary>Takes the window mutex once its owner releases it or exits (abandoned counts as taken).</summary>
+        public static bool WaitWindowLock(Mutex m, int timeoutMs)
+        {
+            try { return m.WaitOne(timeoutMs); }
+            catch (AbandonedMutexException) { return true; }
         }
 
         static void Fatal(Exception ex)

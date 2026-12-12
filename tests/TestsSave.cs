@@ -29,6 +29,7 @@ static partial class Tests
         Run("Отчёт об ошибке: личные данные убраны, до 3500 знаков, архив", TestReport);
         Run("Резервные копии: цифры из zip, возврат, нынешний в копию, обрывы", TestRestore);
         Run("Обновление: версия из Location, хеш, замена exe и откат, без сети", TestUpdater);
+        Run("Обновление по сети: GitHub-переадресации, переименованный репозиторий, запасной API, передача окна", TestUpdaterNet);
         Run("Онлайн на карточке: свой опыт, status.json, зашитое, самое свежее", TestOnline);
         Run("Одинаковые файлы: жёсткие ссылки, побайтное сравнение, свои байты, обрыв", TestDedup);
     }
@@ -1028,7 +1029,136 @@ static partial class Tests
         Check(File.ReadAllText(exe) == "новый", "нет exe — .old возвращается");
 
         DateTime t0 = DateTime.UtcNow;
-        Check(Updater.LatestVersion("http://127.0.0.1:9/releases/latest", 1000) == null && (DateTime.UtcNow - t0).TotalSeconds < 5, "нет сети — null, быстро");
+        Check(Updater.LatestVersion("http://127.0.0.1:9/releases/latest", "http://127.0.0.1:9/api", 1000) == null && (DateTime.UtcNow - t0).TotalSeconds < 5, "нет сети — null, быстро");
+    }
+
+    /// <summary>A tiny HTTP server on 127.0.0.1 that answers like GitHub: path → (code, Location, body). Not HttpListener: that needs admin rights.</summary>
+    sealed class FakeHttp : IDisposable
+    {
+        readonly System.Net.Sockets.TcpListener l;
+        public readonly string Base;
+        public readonly List<string> Log = new List<string>();
+        public Func<string, object[]> Route;   // path → { int code, string location, byte[] body }
+
+        public FakeHttp()
+        {
+            l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            l.Start();
+            Base = "http://127.0.0.1:" + ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+            System.Threading.Thread t = new System.Threading.Thread(Loop);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void Loop()
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient c;
+                try { c = l.AcceptTcpClient(); } catch (Exception) { return; }
+                try
+                {
+                    using (c)
+                    using (System.Net.Sockets.NetworkStream ns = c.GetStream())
+                    {
+                        StreamReader rd = new StreamReader(ns, Encoding.ASCII);
+                        string first = rd.ReadLine();
+                        string line;
+                        while (!string.IsNullOrEmpty(line = rd.ReadLine())) { }
+                        string[] parts = first.Split(' ');
+                        lock (Log) Log.Add(parts[0] + " " + parts[1]);
+                        object[] r = Route(parts[1]) ?? new object[] { 404, null, null };
+                        byte[] body = (byte[])r[2] ?? new byte[0];
+                        string head = "HTTP/1.1 " + r[0] + " X\r\n" + (r[1] != null ? "Location: " + r[1] + "\r\n" : "") +
+                                      "Content-Length: " + body.Length + "\r\nConnection: close\r\n\r\n";
+                        byte[] hb = Encoding.ASCII.GetBytes(head);
+                        ns.Write(hb, 0, hb.Length);
+                        if (parts[0] != "HEAD") ns.Write(body, 0, body.Length);
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        public void Dispose() { l.Stop(); }
+    }
+
+    static void TestUpdaterNet()
+    {
+        byte[] exeBytes = File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        string sha = Updater.Sha256(exeBytes) + "  PhasmoLauncher.exe\r\n";
+        using (FakeHttp h = new FakeHttp())
+        {
+            string api = "{\"url\":\"x\",\"tag_name\": \"v0.3.1\",\"name\":\"v0.3.1\"}";
+            bool headOk = true;
+            h.Route = delegate (string path)
+            {
+                // like GitHub today: latest → 302 to the tag; files → 302 to another host (here: another path)
+                if (path == "/me/repo/releases/latest") return headOk ? new object[] { 302, h.Base + "/me/repo/releases/tag/v0.3.0", null } : new object[] { 200, null, Encoding.UTF8.GetBytes("<html>") };
+                // the repository was renamed: the old address answers 301 to the new one
+                if (path == "/me/old/releases/latest") return new object[] { 301, "/me/repo/releases/latest", null };
+                if (path == "/me/repo/releases/latest/download/PhasmoLauncher.exe") return new object[] { 302, h.Base + "/objects/1?sig=x", null };
+                if (path == "/objects/1?sig=x") return new object[] { 200, null, exeBytes };
+                if (path == "/me/repo/releases/latest/download/PhasmoLauncher.exe.sha256") return new object[] { 302, h.Base + "/objects/2", null };
+                if (path == "/objects/2") return new object[] { 200, null, Encoding.ASCII.GetBytes(sha) };
+                if (path == "/objects/bad") return new object[] { 200, null, Encoding.ASCII.GetBytes(new string('a', 64)) };
+                if (path == "/api") return new object[] { 200, null, Encoding.UTF8.GetBytes(api) };
+                return null;
+            };
+            string L = h.Base + "/me/repo/releases/latest", A = h.Base + "/api";
+            Check(Updater.LatestVersion(L, A, 3000) == "0.3.0" && !h.Log.Contains("GET /api"), "версия из переадресации, API не спрашивался");
+            Check(Updater.LatestVersion(h.Base + "/me/old/releases/latest", A, 3000) == "0.3.0", "репозиторий переименован: по двум переадресациям");
+            headOk = false;
+            Check(Updater.LatestVersion(L, A, 3000) == "0.3.1", "GitHub перестал отдавать Location: версия из API");
+            Check(Updater.LatestVersion(L, h.Base + "/nothing", 3000) == null, "ни Location, ни API: null");
+            Check(Updater.Newer(Updater.LatestVersion(L, A, 3000), "0.2.0") && !Updater.Newer("0.2.0", "0.2.0"), "0.3.1 новее 0.2.0");
+
+            string dir = Path.Combine(work, "update-net");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            string exe = Path.Combine(dir, "PhasmoLauncher.exe");
+            File.WriteAllText(exe, "старый");
+            bool threw = false;
+            try { Updater.Download(exe, L + "/download/PhasmoLauncher.exe", h.Base + "/objects/bad", 3000); }
+            catch (IOException) { threw = true; }
+            Check(threw && File.ReadAllText(exe) == "старый", "чужая контрольная сумма: ничего не заменено");
+            Updater.Download(exe, L + "/download/PhasmoLauncher.exe", L + "/download/PhasmoLauncher.exe.sha256", 3000);
+            Check(Updater.Sha256(File.ReadAllBytes(exe)) == Updater.Sha256(exeBytes) && File.ReadAllText(Updater.OldPath(exe)) == "старый",
+                  "скачан через переадресацию на другой адрес, сверен, поставлен на место");
+        }
+
+        // handing the window over: the old window still holds the mutex while the new exe starts
+        string name = Program.WindowMutex + ".test." + Guid.NewGuid().ToString("N");
+        System.Threading.ManualResetEvent held = new System.Threading.ManualResetEvent(false);
+        System.Threading.Thread old = new System.Threading.Thread(delegate ()
+        {
+            using (System.Threading.Mutex m = new System.Threading.Mutex(true, name))
+            {
+                held.Set();
+                System.Threading.Thread.Sleep(700);   // the old window closes; the process exits without ReleaseMutex
+            }
+        });
+        old.Start();
+        held.WaitOne();
+        bool firstNow;
+        using (System.Threading.Mutex m2 = new System.Threading.Mutex(true, name, out firstNow))
+        {
+            DateTime t0 = DateTime.UtcNow;
+            bool got = !firstNow && Program.WaitWindowLock(m2, 20000);
+            Check(got && (DateTime.UtcNow - t0).TotalMilliseconds > 300, "новый exe дождался, пока закроется прежнее окно");
+        }
+        old.Join();
+        using (System.Threading.Mutex m3 = new System.Threading.Mutex(true, name + "2"))
+        {
+            System.Threading.Thread other = new System.Threading.Thread(delegate ()
+            {
+                bool f;
+                using (System.Threading.Mutex m4 = new System.Threading.Mutex(true, name + "2", out f))
+                    Check(!f && !Program.WaitWindowLock(m4, 300), "окно не закрылось — через время сдаётся, а не висит");
+            });
+            other.Start();
+            other.Join();
+        }
     }
 
     static void TestOnline()

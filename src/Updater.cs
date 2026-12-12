@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -18,6 +18,10 @@ namespace PhasmoLauncher
         public static string LatestUrl = Repo + "/releases/latest";
         public static string ExeUrl = Repo + "/releases/latest/download/PhasmoLauncher.exe";
         public static string ShaUrl = Repo + "/releases/latest/download/PhasmoLauncher.exe.sha256";
+        /// <summary>Fallback when releases/latest gives no tag in Location (GitHub changed it): the API's tag_name.</summary>
+        public static string ApiUrl = "https://api.github.com/repos/Archiewarious/phasmophobia-old-versions/releases/latest";
+        /// <summary>Argument of the exe started after an update: it waits for the previous window to close instead of giving up.</summary>
+        public const string UpdatedArg = "--updated";
         public const int TimeoutMs = 3000;
         const string Agent = "PhasmoLauncher";
 
@@ -54,26 +58,48 @@ namespace PhasmoLauncher
             return v == null ? null : v.ToString();
         }
 
-        /// <summary>The latest release version, or null (no network, error, timeout): one line in the log, nothing shown.</summary>
-        public static string LatestVersion(string url, int timeoutMs)
+        /// <summary>
+        /// The latest release version, or null (no network, error, timeout): one line in the log, nothing shown.
+        /// Redirects without a tag (a renamed repository) are followed by hand, up to 4; then the API is asked.
+        /// </summary>
+        public static string LatestVersion(string url, int timeoutMs) { return LatestVersion(url, ApiUrl, timeoutMs); }
+
+        public static string LatestVersion(string url, string apiUrl, int timeoutMs)
         {
+            string why = null;
             try
             {
-                HttpWebRequest q = (HttpWebRequest)WebRequest.Create(url);
-                q.Method = "HEAD";
-                q.AllowAutoRedirect = false;
-                q.Timeout = q.ReadWriteTimeout = timeoutMs;
-                q.UserAgent = Agent;
-                using (HttpWebResponse r = (HttpWebResponse)q.GetResponse())
+                for (int hop = 0; hop < 4 && url != null; hop++)
                 {
-                    string tag = TagFromLocation(r.Headers["Location"]);
-                    if (tag == null) Log.Write("Проверка обновлений: нет версии в ответе (" + (int)r.StatusCode + ")");
-                    return tag;
+                    HttpWebRequest q = (HttpWebRequest)WebRequest.Create(url);
+                    q.Method = "HEAD";
+                    q.AllowAutoRedirect = false;
+                    q.Timeout = q.ReadWriteTimeout = timeoutMs;
+                    q.UserAgent = Agent;
+                    using (HttpWebResponse r = (HttpWebResponse)q.GetResponse())
+                    {
+                        string loc = r.Headers["Location"];
+                        string tag = TagFromLocation(loc);
+                        if (tag != null) return tag;
+                        int code = (int)r.StatusCode;
+                        why = "нет версии в ответе (" + code + ")";
+                        url = code >= 300 && code < 400 && !string.IsNullOrEmpty(loc) ? new Uri(new Uri(url), loc).AbsoluteUri : null;
+                    }
                 }
+            }
+            catch (Exception ex) { why = ex.Message; }
+            Log.Write("Проверка обновлений: " + why + "; спрашиваю API");
+            try
+            {
+                byte[] b = Get(apiUrl, timeoutMs, 1L << 20);
+                Match m = Regex.Match(System.Text.Encoding.UTF8.GetString(b), "\"tag_name\"\\s*:\\s*\"(?<t>[^\"]+)\"");
+                Version v = m.Success ? Parse(m.Groups["t"].Value) : null;
+                if (v == null) Log.Write("Проверка обновлений: в ответе API нет версии");
+                return v == null ? null : v.ToString();
             }
             catch (Exception ex)
             {
-                Log.Write("Проверка обновлений: " + ex.Message);
+                Log.Write("Проверка обновлений (API): " + ex.Message);
                 return null;
             }
         }

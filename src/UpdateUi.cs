@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -57,6 +57,7 @@ namespace PhasmoLauncher
         {
             if (readOnly || updating || updateVersion == null) return;
             if (sessionVersion != null || Session.IsRunning()) { Ask.Info(this, "Сейчас идёт игра: обновить программу можно после неё."); return; }
+            if (deleting != null) { Ask.Info(this, "Сейчас удаляется версия: обновить программу можно после этого."); return; }
             string exe = Application.ExecutablePath;
             if (!Updater.CanWrite(exe))
             {
@@ -92,7 +93,7 @@ namespace PhasmoLauncher
             }
             try
             {
-                using (Process.Start(new ProcessStartInfo(exe))) { }
+                using (Process.Start(new ProcessStartInfo(exe, Updater.UpdatedArg))) { }
             }
             catch (Exception ex)
             {
