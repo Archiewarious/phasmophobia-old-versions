@@ -23,6 +23,7 @@ static partial class Tests
         Run("last-session.ini: запись и чтение", TestSessionRecord);
         Run("Сквозная статистика: туда и обратно, прибавка, бэкап основного", TestStatsRoundTrip);
         Run("Сквозная статистика: обрыв на журнале, после записи, чужая правка, выключено", TestStatsCrash);
+        Run("Сквозная статистика: облачная копия вместо нашего сейва ничего не удваивает", TestStatsCloudCopy);
         Run("Настройки из актуальной: белый список, язык, поверх настроек сейва, выключено", TestSettingsCarry);
         Run("Лог игры: онлайн, комната, отказ сейва, облако, ошибки, видеокарта", TestGameLog);
         Run("Отчёт об ошибке: личные данные убраны, до 3500 знаков, архив", TestReport);
@@ -447,7 +448,10 @@ static partial class Tests
 
         SaveSlot n = Slots.CreateKind(l, v08, SaveKinds.NewGame, bd, false);
         Es3Text tn = ReadEs3(n.GameDir);
-        Check(tn.GetInt("Level") == 1 && tn.GetInt("PlayersMoney") == 0 && tn.GetInt("Experience") == 0, "«Новая игра (бомж)»: файл уровня 1, не пустая папка");
+        Check(tn.GetInt("Level") == 1 && tn.GetInt("PlayersMoney") == 0 && tn.GetInt("Experience") == 0 && tn.GetInt("Prestige") == 0,
+              "«Новая игра (бомж)»: файл уровня 1, не пустая папка");
+        // a file of a few keys made 0.8.1.7 take its cloud backup (12.12): D kinds are a copy of the main save
+        Check(tn.Has("diedAmount") && ts.Has("diedAmount") && tn.GetInt("LighterInventory") == 0, "D: «бомж» и «666» — копия основного, предметы обнулены");
         SaveSlot s2 = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, false);
         Check(s2.Id != s.Id && s2.Name != s.Name, "второй «Стандартный» — своё имя: " + s2.Name);
 
@@ -598,7 +602,7 @@ static partial class Tests
         string bd = StatsBuildD();
         GameVersion v = Catalog.Find("0.8.1.7");
         SaveSlot s = Slots.CreateKind(l, v, SaveKinds.Standard, bd, true);
-        Check(!ReadEs3(s.GameDir).Has("diedAmount"), "в «Стандартном» статистики не было");
+        PlayInSlot(s, delegate (Es3Text x) { x.SetInt("diedAmount", 1, false); });   // D starts from a copy of the main save
 
         SaveFit.BeforeLaunch(l, s, v, bd);
         Es3Text t = ReadEs3(s.GameDir);
@@ -650,6 +654,53 @@ static partial class Tests
         Check(!File.Exists(Path.Combine(s.Dir, StatsSync.StartFile)), "stats-start убран и тут");
     }
 
+    /// <summary>
+    /// 12.12 on 0.8.1.7 the game rejected the save and took its cloud backup (the whole current save). The unknown ghosts and
+    /// maps there, absent from stats-start, were added to the main save in full and doubled it.
+    /// </summary>
+    static void TestStatsCloudCopy()
+    {
+        string bd = StatsBuildD();
+        GameVersion v = Catalog.Find("0.8.1.7");
+        Action<Es3Text> cloud = delegate (Es3Text x)
+        {
+            x.SetDict("mostCommonGhosts", new List<KeyValuePair<string, long>> {
+                new KeyValuePair<string, long>("Yokai", 675), new KeyValuePair<string, long>("Obambo", 29), new KeyValuePair<string, long>("Gallu", 31) });
+            x.SetDict("playedMaps", new List<KeyValuePair<string, long>> {
+                new KeyValuePair<string, long>("11", 2449), new KeyValuePair<string, long>("0", 5486), new KeyValuePair<string, long>("13", 5),
+                new KeyValuePair<string, long>("-1", 3), new KeyValuePair<string, long>("42", 35) });
+        };
+
+        // no revert in the log: only what the version knows can grow
+        SaveLayout l = StatsOn(SynthLayout("stats-cloud", SampleE()));
+        SaveSlot s = Slots.CreateKind(l, v, SaveKinds.Standard, bd, true);
+        SaveFit.BeforeLaunch(l, s, v, bd);
+        PlayInSlot(s, cloud);
+        StatsSync.Pull(l, s, v, bd);
+        Es3Text m = new Es3Text(MainSave.Text(l));
+        List<KeyValuePair<string, long>> g = m.GetDict("mostCommonGhosts"), mp = m.GetDict("playedMaps");
+        Check(DictVal(g, "Yokai") == 675 && DictVal(g, "Obambo") == 29 && DictVal(g, "Gallu") == 31, "незнакомые призраки не удвоились: " + Dump(g));
+        Check(DictVal(mp, "13") == 5 && DictVal(mp, "-1") == 3 && DictVal(mp, "42") == 35, "незнакомые карты не удвоились: " + Dump(mp));
+
+        // the log says the game took its cloud backup: nothing goes into the main save
+        SaveLayout l2 = StatsOn(SynthLayout("stats-cloud-log", SampleE()));
+        SaveSlot s2 = Slots.CreateKind(l2, v, SaveKinds.Standard, bd, true);
+        SaveFit.BeforeLaunch(l2, s2, v, bd);
+        PlayInSlot(s2, cloud);
+        File.WriteAllText(Path.Combine(s2.GameDir, "Player.log"), "Loaded Level: Main Menu\nSuccessfully reverted to backup\n");
+        byte[] mainBefore = File.ReadAllBytes(MainSave.FilePath(l2));
+        string line = StatsSync.Pull(l2, s2, v, bd);
+        Check(BytesEqual(mainBefore, File.ReadAllBytes(MainSave.FilePath(l2))), "из облака: основной сейв не тронут");
+        Check(line != null && line.Contains("не перенесена") && !File.Exists(Path.Combine(s2.Dir, StatsSync.StartFile)), "строка и stats-start убран: " + line);
+    }
+
+    static string Dump(List<KeyValuePair<string, long>> d)
+    {
+        List<string> r = new List<string>();
+        foreach (KeyValuePair<string, long> e in d) r.Add(e.Key + "=" + e.Value);
+        return string.Join(",", r.ToArray());
+    }
+
     /// <summary>The statistics checkbox on (it is off by default).</summary>
     static SaveLayout StatsOn(SaveLayout l)
     {
@@ -692,8 +743,9 @@ static partial class Tests
         // the checkbox off (the default: no settings.ini): nothing goes there or back
         SaveLayout lo = SynthLayout("stats-off", SampleE());
         SaveSlot so = Slots.CreateKind(lo, v, SaveKinds.Standard, bd, true);
+        PlayInSlot(so, delegate (Es3Text x) { x.SetInt("diedAmount", 1, false); });
         SaveFit.BeforeLaunch(lo, so, v, bd);
-        Check(!ReadEs3(so.GameDir).Has("diedAmount") && !File.Exists(Path.Combine(so.Dir, StatsSync.StartFile)), "выключено: ничего не переносится");
+        Check(ReadEs3(so.GameDir).GetInt("diedAmount") == 1 && !File.Exists(Path.Combine(so.Dir, StatsSync.StartFile)), "выключено: ничего не переносится");
     }
 
     // ------------------------------------------------------------ phase 4: settings from the current version

@@ -166,8 +166,18 @@ namespace PhasmoLauncher
             string path = Path.Combine(slot.GameDir, SaveAdapter.FileDE);
             if (!Takes(f) || !File.Exists(path) || !File.Exists(MainSave.FilePath(L))) { File.Delete(start); return done; }
 
+            // the game threw our file away and took its cloud backup: the counters there are not this session's game
+            string log = Path.Combine(slot.GameDir, "Player.log");
+            if (File.Exists(log) && GameLog.Analyze(File.ReadAllText(log)).FromCloud)
+            {
+                File.Delete(start);
+                Log.Write("Статистика " + v.Name + " не перенесена: игра взяла сейв из облака");
+                string skip = "Статистика из " + v.Name + " не перенесена: игра взяла сейв из облака";
+                return done == null ? skip : done + ". " + skip;
+            }
             Snapshot s0 = FromIni(Ini.Load(start));
-            Snapshot s1 = Take(new Es3Text(Es3.Decrypt(File.ReadAllBytes(path))), f, v, false);
+            // filtered like the start: ghosts and maps the version doesn't know are never "new" (a cloud copy has them all)
+            Snapshot s1 = Take(new Es3Text(Es3.Decrypt(File.ReadAllBytes(path))), f, v, true);
             Snapshot diff = Diff(s0, s1);
             if (diff.Empty)
             {

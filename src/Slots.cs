@@ -610,6 +610,9 @@ namespace PhasmoLauncher
                         if (k != null) settings = RegFile.Read(k);
                     gameFrom = L.LiveDir;
                 }
+                // D: a file of a few keys makes 0.8.1.7 fail to load it and take its cloud backup (12.12),
+                // so every kind starts from a copy of the main save and only the progress is set
+                else if (f.Gen == SaveGen.D && File.Exists(MainSave.FilePath(L))) gameFrom = L.LiveDir;
                 List<SaveSlot> all = List(L, v.Name);
                 string name = UniqueName(all, SaveKinds.Title(kind), null);
                 return Build(L, v.Name, name, kind, null, gameFrom, settings, select, delegate (string game)

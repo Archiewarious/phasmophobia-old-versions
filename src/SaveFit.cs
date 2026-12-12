@@ -130,10 +130,11 @@ namespace PhasmoLauncher
             {
                 List<KeyValuePair<string, long>> items = new List<KeyValuePair<string, long>>();
                 foreach (string i in f.Inventory) items.Add(new KeyValuePair<string, long>(i, Std));
-                string text = Empty(g);
+                string text = g == SaveGen.D && File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : Empty(g);
                 if (g == SaveGen.D)
                 {
                     Es3Text t = new Es3Text(text);
+                    foreach (string k in t.IntKeys("\\w+Inventory")) t.SetInt(k, 0, false);   // items of newer versions in the copy
                     foreach (KeyValuePair<string, long> i in items) t.SetInt(i.Key, i.Value, true);
                     t.SetInt("Prestige", 0, true);
                     t.SetInt("Experience", 0, true);
@@ -147,8 +148,10 @@ namespace PhasmoLauncher
             }
             if (kind == NewGame && g == SaveGen.D)
             {
-                // not an empty folder: since 0.8.0.0 the game has its own cloud backup and may pull it into an empty folder (to check on 0.8.1.7)
-                Es3Text t = new Es3Text(Empty(g));
+                // not an empty folder: since 0.8.0.0 the game has its own cloud backup and pulls it into an empty folder,
+                // and into a file it fails to load (a file of a few keys, 12.12): a copy of the main save with the progress at zero
+                Es3Text t = new Es3Text(File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : Empty(g));
+                foreach (string k in t.IntKeys("\\w+Inventory")) t.SetInt(k, 0, false);
                 t.SetInt("Prestige", 0, true);
                 t.SetInt("PlayersMoney", 0, true);
                 t.SetInt("Experience", 0, true);
