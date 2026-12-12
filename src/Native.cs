@@ -62,6 +62,58 @@ namespace PhasmoLauncher
                 throw new IOException("Не удалось заменить " + path + ": ошибка " + Marshal.GetLastWin32Error());
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLinkW(string newName, string existing, IntPtr security);
+
+        /// <summary>A second name for an existing file (same volume).</summary>
+        public static void HardLink(string newName, string existing)
+        {
+            if (!CreateHardLinkW(newName, existing, IntPtr.Zero))
+                throw new IOException("Не удалось связать " + newName + " с " + existing + ": ошибка " + Marshal.GetLastWin32Error());
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ByHandleFileInfo
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            public uint VolumeSerial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out ByHandleFileInfo info);
+
+        /// <summary>Volume, file index (the same file under two names has the same pair) and the number of names. false: can't be read.</summary>
+        public static bool FileId(string path, out uint volume, out ulong index, out uint links)
+        {
+            volume = 0; index = 0; links = 0;
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1))
+                {
+                    ByHandleFileInfo i;
+                    if (!GetFileInformationByHandle(fs.SafeFileHandle, out i)) return false;
+                    volume = i.VolumeSerial;
+                    index = ((ulong)i.IndexHigh << 32) | i.IndexLow;
+                    links = i.Links;
+                    return true;
+                }
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern IntPtr GetCurrentThread();
+        [DllImport("kernel32.dll")]
+        static extern bool SetThreadPriority(IntPtr thread, int priority);
+
+        /// <summary>THREAD_MODE_BACKGROUND_BEGIN / END: low disk and CPU priority for the current thread.</summary>
+        public static void BackgroundMode(bool on)
+        {
+            SetThreadPriority(GetCurrentThread(), on ? 0x00010000 : 0x00020000);
+        }
+
         // SHFILEOPSTRUCT is packed to 1 byte in a 32-bit process and naturally aligned in a 64-bit one
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct FileOp64

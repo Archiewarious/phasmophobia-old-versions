@@ -57,10 +57,9 @@ namespace PhasmoLauncher
         readonly List<string> order = new List<string>();   // visible list rows, for the arrow keys
         string doneVersion;          // this version's session has just ended
         string doneSlot;             // ...on this save (folder)
-        string doneCopy;             // "Сохранить копию этого сейва": name of the saved copy
         string finishedVersion, finishedDir;                // a download has just finished
 
-        enum Over { None, SaveChoice, Settings, Delete, Saves }
+        enum Over { None, SaveChoice, Settings, Delete, Saves, Edit, Report, Backups }
         Over modal;
         GameVersion pending;         // version we're asking "which save to start from" for
 
@@ -250,6 +249,8 @@ namespace PhasmoLauncher
             }
             if (search.Visible != on) search.Visible = on;
             PlaceSlotsEdit();
+            PlaceEditBoxes();
+            PlaceReportBox();
         }
 
         // ------------------------------------------------------------ mouse and keys
@@ -338,6 +339,12 @@ namespace PhasmoLauncher
             {
                 if (slotsRename != null) CommitRename();
                 slotsFirst = Math.Max(0, slotsFirst - Math.Sign(e.Delta));   // the top is limited by drawing
+                Invalidate();
+                return;
+            }
+            if (modal == Over.Settings && !wizard)
+            {
+                settingsScroll -= e.Delta / 120f * 64;   // limited by drawing
                 Invalidate();
                 return;
             }
@@ -478,6 +485,7 @@ namespace PhasmoLauncher
             };
             if (!readOnly && sessionVersion != null) blinkTimer.Start();
             ScanAsync();
+            StartNetCheck();
         }
 
         Rectangle Scaled(RectangleF r)
@@ -524,6 +532,7 @@ namespace PhasmoLauncher
                     catch (Exception) { }
                 }
                 List<BuildInfo> b = Builds.Scan(Builds.CandidateRoots(e, extra));
+                Dictionary<string, BuildFacts> bf = DetectAll(b);
                 foreach (BuildInfo x in b)
                 {
                     // builds moved by hand have no build.ini: compute the size ourselves (read-only)
@@ -541,7 +550,9 @@ namespace PhasmoLauncher
                         customDisks = custom;
                         diskTotals = totals;
                         builds = b;
+                        foreach (KeyValuePair<string, BuildFacts> x in bf) facts[x.Key] = x.Value;
                         scanning = false;
+                        StartDedup();
                         if (wizRoot == null && Builds.DefaultDisk(disks) != null) wizRoot = Builds.DefaultDisk(disks).Root;
                         if (selName == null) SelectDefault();
                         Invalidate();
@@ -885,6 +896,22 @@ namespace PhasmoLauncher
         }
 
         bool CloudBackWanted { get { return settings.Get("settings", "cloudBack", "0") == "1"; } }
+        bool StatsSyncWanted { get { return settings.Get("settings", "statsSync", "0") == "1"; } }
+        bool SettingsFromMainWanted { get { return settings.Get("settings", "settingsFromMain", "1") != "0"; } }
+
+        void ToggleSettingsFromMain()
+        {
+            settings.Set("settings", "settingsFromMain", SettingsFromMainWanted ? "0" : "1");
+            SaveSettings();
+            Invalidate();
+        }
+
+        void ToggleStatsSync()
+        {
+            settings.Set("settings", "statsSync", StatsSyncWanted ? "0" : "1");
+            SaveSettings();
+            Invalidate();
+        }
 
         bool IsFav(GameVersion v) { return v != null && favorites.Contains(v.Name); }
 
@@ -1092,34 +1119,11 @@ namespace PhasmoLauncher
             SaveSlot cur = CurrentSlot(v.Name);
             if (cur == null)
             {
-                // first run of a version: "Сейв 1" empty or a copy of the main save
-                pending = v;
-                modal = Over.SaveChoice;
-                PlaceSearch();
-                Invalidate();
+                // first run of a version: «Мой прогресс» / «Стандартный 666» / «Новая игра (бомж)» (SaveUi.FirstRun)
+                FirstRun(v);
                 return;
             }
             Launch(v, cur.Id);
-        }
-
-        void PickSave(bool copy)
-        {
-            GameVersion v = pending;
-            CloseModal();
-            if (v == null || readOnly) return;
-            SaveSlot s;
-            try
-            {
-                s = copy ? Slots.CreateFromMain(layout, v.Name, "Сейв 1", true) : Slots.CreateEmpty(layout, v.Name, "Сейв 1", true);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("Первый сейв " + v.Name + ": " + ex);
-                Ask.Info(this, "Не удалось создать сейв: " + ex.Message);
-                return;
-            }
-            finally { ResetSlots(); }
-            Launch(v, s.Id);
         }
 
         /// <summary>
@@ -1138,9 +1142,13 @@ namespace PhasmoLauncher
         {
             modal = Over.None;
             pending = null;
+            settingsScroll = 0;
             slotsVersion = null;
             slotsRename = null;
             slotsError = null;
+            editVersion = null;
+            editSlot = editError = null;
+            reportRect = RectangleF.Empty;
             PlaceSearch();
             Invalidate();
         }
@@ -1215,7 +1223,7 @@ namespace PhasmoLauncher
         {
             sessionVersion = string.IsNullOrEmpty(version) ? "?" : version;
             sessionSlot = string.IsNullOrEmpty(slot) ? null : slot;
-            doneVersion = doneSlot = doneCopy = null;
+            doneVersion = doneSlot = null;
             if (blinkTimer != null) blinkTimer.Start();   // blinking "Идёт игра" dot
             Select(sessionVersion, true);
         }
@@ -1274,9 +1282,9 @@ namespace PhasmoLauncher
                 doneVersion = ended;
                 SaveSlot ds = endedSlot != null ? SlotById(ended, endedSlot) : CurrentSlot(ended);
                 doneSlot = ds == null ? null : ds.Id;
-                doneCopy = null;
             }
             doneCloudBack = sessionCloudBack;
+            ReloadOnline();
             cloudBack = null;
             if (sessionCloudBack) StartCloudWatch();
             sessionCloudBack = false;
@@ -1500,24 +1508,6 @@ namespace PhasmoLauncher
             if (play && v != null && pick != null) PlayVersion(v);
         }
 
-        /// <summary>"Сохранить копию этого сейва" on the "Игра закрыта" screen.</summary>
-        void CopyDoneSlot(GameVersion v, string id)
-        {
-            if (readOnly || v == null || id == null) return;
-            try
-            {
-                SaveSlot s = Slots.CreateCopy(layout, v.Name, id, false);
-                doneCopy = s.Name;
-            }
-            catch (Exception ex)
-            {
-                Log.Write("Копия сейва " + v.Name + ": " + ex);
-                Ask.Info(this, "Копия не сохранена: " + ex.Message);
-            }
-            ResetSlots();
-            Invalidate();
-        }
-
         /// <summary>For screenshots: the version's saves only in the window's memory.</summary>
         void PreviewSlots(string version, int n)
         {
@@ -1543,6 +1533,22 @@ namespace PhasmoLauncher
             }
             slotCache[version] = all;
             slotCurrent[version] = all.Count > 0 ? all[0].Id : null;
+        }
+
+        /// <summary>Preview: a 0.8-like build (generation D) and the numbers of a save, without reading any file.</summary>
+        void PreviewSave(string version)
+        {
+            BuildFacts f = new BuildFacts();
+            f.Gen = SaveGen.D;
+            facts[version] = f;
+            previewProgress = new SaveProgress();
+            previewProgress.Gen = SaveGen.D;
+            previewProgress.Level = 87;
+            previewProgress.Money = 41250;
+            previewOld = new OldProgress();
+            previewOld.Level = 87;
+            previewOld.Exp = 8700;
+            previewOld.Money = 41250;
         }
 
         // ------------------------------------------------------------ version deletion
@@ -1607,7 +1613,8 @@ namespace PhasmoLauncher
                         delDone = n;
                         if ((DateTime.UtcNow - last).TotalMilliseconds > 150) { last = DateTime.UtcNow; Repaint(); }
                     });
-                    freed = plan.Bytes;
+                    freed = plan.OwnBytes;
+                    dedupRecount = true;   // files shared with the deleted build now belong to one build only
                     if (withSave)
                     {
                         // all saves of the version go to the Recycle Bin; only with no session, swap or game (Slots.Exclusive)
@@ -1879,7 +1886,10 @@ namespace PhasmoLauncher
             wizard = false;
             job = null;
             sessionVersion = doneVersion = finishedVersion = deletedVersion = deleting = null;
-            sessionSlot = doneSlot = doneCopy = null;
+            previewRecord = null;
+            previewProgress = null;
+            previewOld = null;
+            sessionSlot = doneSlot = null;
             slotsVersion = null;
             slotsRename = slotsError = null;
             slotsFirst = 0;
@@ -1939,18 +1949,35 @@ namespace PhasmoLauncher
                     finishedVersion = version;
                     finishedDir = Path.Combine(Path.Combine(SelectedRoot ?? "D:\\Games\\PhasmoLauncher", "builds"), version);
                     break;
-                case "play-ask": PreviewSlots(version, 0); Select(version, true); pending = v; modal = Over.SaveChoice; break;
+                case "play-ask": PreviewSlots(version, 0); PreviewSave(version); Select(version, true); FirstRun(v); break;
+                case "edit": PreviewSlots(version, 1); PreviewSave(version); Select(version, true); OpenEdit(v, SlotById(version, "2026-12-11 05-16 Сейв 1")); break;
                 case "playing": Select(version, true); sessionVersion = version; sessionSlot = "2026-12-11 05-16 Сейв 1"; break;
-                case "played": Select(version, true); doneVersion = version; doneSlot = "2026-12-11 05-16 Сейв 1"; break;
-                case "played-copied":
-                    PreviewSlots(version, 2);
+                case "played":
+                case "played-problem":
+                    PreviewSlots(version, 1);
                     Select(version, true);
                     doneVersion = version;
                     doneSlot = "2026-12-11 05-16 Сейв 1";
-                    doneCopy = "Перед кошмаром";
+                    previewRecord = new SessionRecord();
+                    previewRecord.Version = version;
+                    previewRecord.Result = "ok";
+                    previewRecord.Fit.Add("Престиж 20 → 0: в " + version + " престижей ещё нет");
+                    previewRecord.Extra["stats"] = "Статистика из " + version + " добавлена в актуальную версию (4 значения)";
+                    if (screen == "played-problem") previewRecord.Extra["problem"] = "Игра вылетела";
+                    break;
+                case "report": Select(version, true); OpenReport(); break;
+                case "backups":
+                    Select(version, true);
+                    previewProgress = new SaveProgress();
+                    previewProgress.Gen = SaveGen.E;
+                    previewProgress.Level = 1695;
+                    previewProgress.Prestige = 20;
+                    previewProgress.Money = 11562081;
+                    OpenBackups();
                     break;
                 case "saves":
                     PreviewSlots(version, 3);
+                    PreviewSave(version);
                     Select(version, true);
                     OpenSlots(v);
                     slotsPick = "2026-12-11 06-03 Перед кошмаром";   // another save is checked: the one selected in version.ini now has "Удалить"
@@ -1990,6 +2017,7 @@ namespace PhasmoLauncher
                                   ". Сейвы этой версии сохранены: если скачаете её снова, прогресс будет на месте.";
                     break;
                 case "settings": Select(version, true); modal = Over.Settings; break;
+                case "settings-end": Select(version, true); modal = Over.Settings; settingsScroll = 10000; break;
             }
             PlaceSearch();
             Invalidate();

@@ -176,6 +176,29 @@ namespace PhasmoLauncher
             return true;
         }
 
+        /// <summary>Adds a number that is not in the file yet (int or float).</summary>
+        public void InsertNumber(string key, bool isFloat, double value)
+        {
+            if (Has(key)) throw new InvalidOperationException("ключ " + key + " уже есть");
+            Insert(key, isFloat ? "float" : "int", isFloat ? ((float)value).ToString("R", Inv)
+                                                           : ((long)Math.Max(int.MinValue, Math.Min(int.MaxValue, Math.Round(value)))).ToString(Inv));
+        }
+
+        /// <summary>The __type of a key as written (for adding the same dictionary to another save); null: no such key.</summary>
+        public string TypeOf(string key)
+        {
+            Match m = One(key, "[^\"]*", "[^,}]*|\\{[^{}]*\\}");
+            return m == null ? null : m.Groups["type"].Value;
+        }
+
+        /// <summary>Adds a dictionary that is not in the file yet, with the given __type.</summary>
+        public void InsertDict(string key, string type, List<KeyValuePair<string, long>> items)
+        {
+            if (Has(key)) throw new InvalidOperationException("ключ " + key + " уже есть");
+            Insert(key, type, "{\n\t}");
+            SetDict(key, items);
+        }
+
         void Insert(string key, string type, string value)
         {
             int brace = Text.IndexOf('{');
@@ -262,7 +285,7 @@ namespace PhasmoLauncher
         public SaveGen Gen;
         public List<string> Stats = new List<string>();       // counters of Catalog.StatCounters this build knows
         public List<string> Dicts = new List<string>();       // mostCommonGhosts, ghostKills, playedMaps
-        public List<string> Inventory = new List<string>();   // "Tripod" for TripodInventory
+        public List<string> Inventory = new List<string>();   // item keys as the version writes them: "TripodInventory"
         public HashSet<string> GhostsKnown = new HashSet<string>(StringComparer.Ordinal);
         public HashSet<string> GhostsUnknown = new HashSet<string>(StringComparer.Ordinal);
         public string CodeFile;                                // file the strings came from
@@ -273,7 +296,7 @@ namespace PhasmoLauncher
         public const string FileB = "saveData.txt";
         public const string FileC = "SaveFile.es3";
         public const string FileDE = "SaveFile.txt";
-        public const int CacheVersion = 1;
+        public const int CacheVersion = 2;
 
         public static string FileOf(SaveGen g)
         {
@@ -371,7 +394,11 @@ namespace PhasmoLauncher
             f.Gen = GenFrom(s);
             foreach (string k in Catalog.StatCounters) if (s.Has(k)) f.Stats.Add(k);
             foreach (string k in Catalog.StatDicts) if (s.Has(k)) f.Dicts.Add(k);
-            foreach (string k in Catalog.InventoryItems) if (s.Has(k + "Inventory")) f.Inventory.Add(k);
+            foreach (string k in Catalog.InventoryItems)
+            {
+                if (s.Has(k + "Inventory")) { f.Inventory.Add(k + "Inventory"); continue; }
+                foreach (string[] t in Catalog.InventoryTypos) if (t[0] == k && s.Has(t[1])) f.Inventory.Add(t[1]);
+            }
             foreach (string g in Catalog.KnownGhostNames)
                 if (s.HasName(g)) f.GhostsKnown.Add(g); else f.GhostsUnknown.Add(g);
             Store(iniPath, ini, f, stamp);
@@ -493,6 +520,13 @@ namespace PhasmoLauncher
             byte[] data = Encode(g, newText);
             if (Decode(g, data) != newText) throw new IOException("сейв не прошёл проверку после шифрования");
             if (old != null && editBackupDir != null) EditBackups.Keep(editBackupDir, path, old);
+            WriteBytes(path, g, data, newText);
+            return true;
+        }
+
+        /// <summary>Puts already encoded bytes in place: .tmp, flushed, checked by decoding against text, then swapped in.</summary>
+        public static void WriteBytes(string path, SaveGen g, byte[] data, string newText)
+        {
             string dir = Path.GetDirectoryName(path);
             Directory.CreateDirectory(dir);
             string tmp = path + ".launcher-tmp";
@@ -504,13 +538,12 @@ namespace PhasmoLauncher
             }
             if (File.Exists(path))
             {
-                try { File.Replace(tmp, path, null); return true; }
+                try { File.Replace(tmp, path, null); return; }
                 catch (IOException) { }
                 catch (PlatformNotSupportedException) { }
                 File.Delete(path);
             }
             File.Move(tmp, path);
-            return true;
         }
     }
 
@@ -591,7 +624,7 @@ namespace PhasmoLauncher
             return long.Parse(v[0].Value, CultureInfo.InvariantCulture);
         }
 
-        /// <summary>Changes an existing int entry. false: no such entry (new entries: see Catalog.BIntEntry).</summary>
+        /// <summary>Changes an int entry; with add, a missing one is appended as Catalog.BIntEntry. false: no entry and no add.</summary>
         public bool SetInt(string key, long value, bool add)
         {
             if (value > int.MaxValue) value = int.MaxValue;
@@ -600,8 +633,7 @@ namespace PhasmoLauncher
             if (m == null)
             {
                 if (!add) return false;
-                if (Catalog.BIntEntry == null || !IntArray(out s, out e))
-                    throw new NotSupportedException("новую запись в saveData.txt пока не записываем: формат записи не проверен");
+                if (!IntArray(out s, out e)) throw new InvalidDataException("в saveData.txt нет IntData");
                 string entry = string.Format(CultureInfo.InvariantCulture, Catalog.BIntEntry, key, value);
                 bool empty = Text.Substring(s, e - s).Trim().Length == 0;
                 Text = Text.Substring(0, e) + (empty ? "" : ",") + entry + Text.Substring(e);

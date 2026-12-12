@@ -33,9 +33,6 @@ namespace PhasmoLauncher
         /// <summary>Before 0.6.2.0 (10.06.2022) voice works only through Windows speech recognition.</summary>
         public bool WindowsVoiceOnly { get { return SortDate < new DateTime(2022, 6, 10); } }
 
-        /// <summary>Versions before November 2022 read SaveFile.es3.</summary>
-        public bool ReadsEs3 { get { return SortDate < new DateTime(2022, 11, 1); } }
-
         /// <summary>Estimated download size, bytes.</summary>
         public long SpaceEstimate
         {
@@ -201,8 +198,8 @@ namespace PhasmoLauncher
         };
 
         /// <summary>
-        /// Items for "Стандартный 666": every name whose "&lt;name&gt;Inventory" string is in the version's code gets 666.
-        /// 0.8.1.7 knows exactly the first 22 (проверено по сборке).
+        /// Items for "Стандартный 666": every name whose "&lt;name&gt;Inventory" string (or its misspelling below) is in
+        /// the version's code gets 666. 0.8.1.7 knows exactly the first 22 (проверено по сборке).
         /// </summary>
         public static readonly string[] InventoryItems =
         {
@@ -210,8 +207,22 @@ namespace PhasmoLauncher
             "Salt", "Sage", "Tripod", "StrongFlashlight", "MotionSensor", "SoundSensor", "Thermometer", "SanityPills",
             "GhostWritingBook", "ParabolicMicrophone", "Glowstick", "HeadMountedCamera", "DOTSProjector",
             "SanityMedication", "PhotoCamera", "Repellent", "Igniter", "HeadGear", "Firelight", "VideoCamera", "UVLight",
-            "SpiritBox", "SoundRecorder", "DowsingRods",
+            "SpiritBox", "SoundRecorder", "DowsingRods", "IRLightSensor",
         };
+
+        /// <summary>Item keys the game itself misspelled (2020-09, проверено по сейву).</summary>
+        public static readonly string[][] InventoryTypos =
+        {
+            new[] { "Crucifix", "CrucifixNnventory" },
+            new[] { "DSLRCamera", "DSLRDameraInventory" },
+        };
+
+        /// <summary>The item a save key stands for: "TripodInventory" → "Tripod", "CrucifixNnventory" → "Crucifix".</summary>
+        public static string ItemOfKey(string key)
+        {
+            foreach (string[] t in InventoryTypos) if (t[1] == key) return t[0];
+            return key.EndsWith("Inventory", StringComparison.Ordinal) ? key.Substring(0, key.Length - "Inventory".Length) : key;
+        }
 
         /// <summary>
         /// playedMaps: map number → first version that has it. From the LevelType enum: 0.8.1.7 has 0–11, 0.21.0.1 has 0–14
@@ -233,10 +244,10 @@ namespace PhasmoLauncher
         };
 
         /// <summary>
-        /// One int entry of saveData.txt (generation B) for string.Format({0} key, {1} value). null: format not checked yet,
-        /// the launcher then only changes entries the game already wrote.
+        /// One int entry of saveData.txt (generation B) for string.Format({0} key, {1} value): as the game writes it
+        /// (разобрано по сейву 2020-09; принимает ли игра дописанные записи, проверяется с игрой).
         /// </summary>
-        public static readonly string BIntEntry = null;
+        public static readonly string BIntEntry = "{{\"Key\":\"{0}\",\"Value\":{1}}}";
 
         public static bool KnowsMap(GameVersion v, int map)
         {

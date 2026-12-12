@@ -191,6 +191,21 @@ namespace PhasmoLauncher
                 if (KeyExists(parent, L.RegName))
                     throw new IOException("Ключ настроек игры на месте, хотя должен был уйти в [parked]. Сеанс остановлен.");
 
+                // sound, mouse, microphone, screen from the main key (now [parked]) over the save's own settings (6д)
+                if (SettingsCarry.Enabled(L))
+                {
+                    RegData main = null;
+                    using (RegistryKey pk = parent.OpenSubKey(L.RegParked))
+                        if (pk != null) main = RegFile.Read(pk);
+                    int carried;
+                    RegData merged = SettingsCarry.Merge(settings, main, SettingsCarry.LanguageFor(version), out carried);
+                    if (carried > 0)
+                    {
+                        settings = merged;
+                        Log.Write("Сеанс " + version + ": из актуальной взято настроек: " + carried);
+                    }
+                }
+
                 Journal.Write(L, version, slot.Id, "loading");
                 Point("loading");
                 if (settings != null)

@@ -125,7 +125,7 @@ namespace PhasmoLauncher
                     if (!File.Exists(appid)) File.WriteAllText(appid, Catalog.AppId);
 
                     string slotId;
-                    try { slotId = ResolveSlot(L, version, slot, copy); }
+                    try { slotId = ResolveSlot(L, version, slot, copy, build); }
                     catch (Exception ex)
                     {
                         Log.Write("Сейв для " + version + ": " + ex);
@@ -242,7 +242,7 @@ namespace PhasmoLauncher
                         string appid = System.IO.Path.Combine(req.Build, "steam_appid.txt");
                         if (!File.Exists(appid)) File.WriteAllText(appid, Catalog.AppId);
                         string slotId;
-                        try { slotId = ResolveSlot(L, req.Version, req.Slot, req.CopyCurrent); }
+                        try { slotId = ResolveSlot(L, req.Version, req.Slot, req.CopyCurrent, req.Build); }
                         catch (Exception ex)
                         {
                             Log.Write("Сейв для " + req.Version + ": " + ex);
@@ -272,13 +272,16 @@ namespace PhasmoLauncher
         static void Prepare(SaveLayout L, SaveSwap swap)
         {
             swap.Recover();
+            Restore.Recover(L);
+            string stats = StatsSync.Recover(L);
+            if (stats != null) Log.Write(stats);
             Slots.CleanupTemp(L);
             string migrated = Migration.Run(L);
             if (migrated != null) Log.Write(migrated);
         }
 
         /// <summary>Save to play: the given one, else the selected one, else a new "Сейв 1" (empty or a copy of the main save).</summary>
-        static string ResolveSlot(SaveLayout L, string version, string slot, bool copy)
+        static string ResolveSlot(SaveLayout L, string version, string slot, bool copy, string buildDir)
         {
             if (!string.IsNullOrEmpty(slot))
             {
@@ -287,6 +290,14 @@ namespace PhasmoLauncher
             }
             string cur = Slots.CurrentId(L, version);
             if (cur != null) return cur;
+            // first run without the window's choice: the suggested kind (own progress if there is one)
+            GameVersion v = Catalog.Find(version);
+            BuildFacts f = v != null && buildDir != null ? SaveAdapter.Detect(buildDir) : null;
+            if (f != null && f.Gen != SaveGen.Unknown)
+            {
+                bool hasOld = f.Gen != SaveGen.E && MainSave.Old(MainSave.Text(L)) != null;
+                return Slots.CreateKind(L, v, SaveKinds.Suggested(f.Gen, hasOld), buildDir, true).Id;
+            }
             SaveSlot s = copy ? Slots.CreateFromMain(L, version, "Сейв 1", true) : Slots.CreateEmpty(L, version, "Сейв 1", true);
             return s.Id;
         }
@@ -294,18 +305,35 @@ namespace PhasmoLauncher
         static int Play(SaveLayout L, SaveSwap swap, string version, string slotId, string exe, string args, string workDir)
         {
             bool swapped = false;
+            SessionRecord rec = SessionRecord.Begin(L, version, slotId);
+            rec.Extra["build"] = workDir;
+            DateTime startUtc = DateTime.UtcNow;
             try
             {
+                BuildFacts bf = SaveAdapter.Detect(workDir);
+                if (bf != null) { rec.Extra["gen"] = bf.Gen.ToString(); rec.Save(); }
+                // the version's save within its limits, before anything is swapped (the main save is only read)
+                SaveSlot slot = Slots.Find(L, version, slotId);
+                if (slot != null)
+                {
+                    rec.Fit = SaveFit.BeforeLaunch(L, slot, Catalog.Find(version), workDir);
+                    rec.SlotName = slot.Name;
+                    rec.Save();
+                }
                 swap.SwapIn(version, slotId);
                 swapped = true;
                 Process game = StartGame(exe, args, workDir);
                 Log.Write("Игра " + version + " запущена, pid " + game.Id);
-                WaitForGame(game);
-                Log.Write("Игра " + version + " закрыта");
+                startUtc = DateTime.UtcNow;
+                rec.ExitCode = WaitForGame(game);
+                Log.Write("Игра " + version + " закрыта" + (rec.ExitCode != int.MinValue ? ", код выхода " + rec.ExitCode : ""));
+                string crash = GameLog.FindCrash(GameLog.CrashesDir, startUtc, DateTime.UtcNow);
+                if (crash != null) { rec.Extra["crash"] = crash; Log.Write("Папка падения Unity: " + crash); }
             }
             catch (Exception ex)
             {
                 Log.Write("Сбой сеанса: " + ex);
+                rec.End(swapped ? "game-failed" : "prepare-failed", ex.Message);
                 if (L.IsGameRunning())
                 {
                     Error("Сбой: " + ex.Message + "\n\nИгра ещё запущена. Сейв вернётся при следующем запуске программы после выхода из игры.");
@@ -327,15 +355,52 @@ namespace PhasmoLauncher
             {
                 string r = swap.Recover();
                 Log.Write("Сейв возвращён: " + r);
+                // statistics back into the main save (it is in place now); a failure here doesn't fail the session
+                try
+                {
+                    SaveSlot played = Slots.Find(L, version, slotId);
+                    string st = played != null ? StatsSync.Pull(L, played, Catalog.Find(version), workDir) : null;
+                    if (st != null) rec.Extra["stats"] = st;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Статистика не перенесена: " + ex);
+                    rec.Extra["stats"] = "Статистика не перенесена в актуальную версию: " + ex.Message;
+                }
+                AfterGame(L, rec, version, slotId);
+                rec.End("ok", null);
             }
             catch (Exception ex)
             {
                 Log.Write("Возврат не удался: " + ex);
+                rec.End("restore-failed", ex.Message);
                 Error("Не удалось вернуть текущий сейв: " + ex.Message +
                       "\nОткройте программу ещё раз — она повторит восстановление.");
                 return 13;
             }
             return 0;
+        }
+
+        /// <summary>What the game's Player.log says (it lies in the save's game folder after the return), for the line above the card.</summary>
+        static void AfterGame(SaveLayout L, SessionRecord rec, string version, string slotId)
+        {
+            try
+            {
+                SaveSlot s = Slots.Find(L, version, slotId);
+                string log = s == null ? null : Path.Combine(s.GameDir, "Player.log");
+                GameLogResult g = log != null && File.Exists(log) ? GameLog.Analyze(File.ReadAllText(log)) : null;
+                if (g != null)
+                {
+                    string online = g.OnlineText();
+                    if (online.Length > 0) rec.Extra["online"] = online;
+                    if (g.Gpu != null) rec.Extra["gpu"] = g.Gpu;
+                    if (g.ErrorCount > 0) rec.Extra["errors"] = g.ErrorCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    OnlineStatus.RecordOwn(L.DataDir, version, g, DateTime.Now);
+                }
+                string problem = GameLog.Problem(g, rec.Extra.ContainsKey("crash"), rec.ExitCode);
+                if (problem != null) { rec.Extra["problem"] = problem; Log.Write("После игры: " + problem); }
+            }
+            catch (Exception ex) { Log.Write("Лог игры не прочитан: " + ex.Message); }
         }
 
         static Process StartGame(string exe, string args, string workDir)
@@ -347,14 +412,21 @@ namespace PhasmoLauncher
         }
 
         /// <summary>Waits for the game to exit; if it restarts within 5 s, waits for that too. 0% CPU.</summary>
-        static void WaitForGame(Process game)
+        /// <summary>Returns the exit code of the started process (int.MinValue: unknown).</summary>
+        static int WaitForGame(Process game)
         {
-            using (game) game.WaitForExit();
+            int code = int.MinValue;
+            using (game)
+            {
+                game.WaitForExit();
+                try { code = game.ExitCode; }
+                catch (Exception) { }
+            }
             while (true)
             {
                 Thread.Sleep(5000);
                 Process[] ps = Process.GetProcessesByName("Phasmophobia");
-                if (ps.Length == 0) return;
+                if (ps.Length == 0) return code;
                 Log.Write("Игра снова запущена (" + ps.Length + "), жду и её");
                 foreach (Process p in ps)
                 {
@@ -405,6 +477,9 @@ namespace PhasmoLauncher
                 {
                     if (L.IsGameRunning()) return null;
                     string r = new SaveSwap(L).Recover();
+                    Restore.Recover(L);
+                    string stats = StatsSync.Recover(L);
+                    if (stats != null) Log.Write(stats);
                     Slots.CleanupTemp(L);
                     migrated = Migration.Run(L);
                     if (migrated != null) Log.Write(migrated);

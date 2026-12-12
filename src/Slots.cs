@@ -282,6 +282,9 @@ namespace PhasmoLauncher
                     case "empty": return "новый, пустой";
                     case "migrated": return "перенесён " + Show(Created);
                     case "restored": return "восстановлен " + Show(Created);
+                    case SaveKinds.Progress: return "новый, из актуальной версии";
+                    case SaveKinds.Standard: return "новый, стандартный";
+                    case SaveKinds.NewGame: return "новый, с нуля";
                 }
                 return "создан " + Show(Created);
             }
@@ -507,6 +510,13 @@ namespace PhasmoLauncher
         internal static SaveSlot Build(SaveLayout L, string version, string name, string from, string source,
                                        string gameFrom, RegData settings, bool select)
         {
+            return Build(L, version, name, from, source, gameFrom, settings, select, null);
+        }
+
+        /// <summary>prepare gets the new save's game folder before the final rename (fills or fits the save file).</summary>
+        internal static SaveSlot Build(SaveLayout L, string version, string name, string from, string source,
+                                       string gameFrom, RegData settings, bool select, Action<string> prepare)
+        {
             CheckVersion(version);
             string vdir = L.VersionDir(version);
             if (Directory.Exists(vdir) && !IsNewFormat(vdir) && Directory.GetFileSystemEntries(vdir).Length > 0)
@@ -520,6 +530,15 @@ namespace PhasmoLauncher
             if (gameFrom != null && Directory.Exists(gameFrom)) FileUtil.CopyTreeDurable(gameFrom, game);
             else Directory.CreateDirectory(game);
             if (settings != null) RegFile.Write(settings, Path.Combine(tmp, RegFile.FileName), null);
+            if (prepare != null)
+            {
+                try { prepare(game); }
+                catch (Exception)
+                {
+                    try { Directory.Delete(tmp, true); } catch (Exception) { }   // otherwise the next start cleans it
+                    throw;
+                }
+            }
             Ini si = new Ini();
             si.Set("slot", "name", name);
             si.Set("slot", "from", from);
@@ -562,6 +581,42 @@ namespace PhasmoLauncher
                 using (RegistryKey k = L.RegHive.OpenSubKey(L.RegParent + "\\" + L.RegName))
                     if (k != null) settings = RegFile.Read(k);
                 return Build(L, version, UniqueName(all, CleanName(name) ?? NextName(all), null), "main", null, L.LiveDir, settings, select);
+            });
+        }
+
+        /// <summary>
+        /// A save of one of the kinds «Мой прогресс», «Стандартный 666», «Новая игра (бомж)» in the version's own format.
+        /// «Мой прогресс» starts from a copy of the main save (files and settings, read-only), the others from nothing.
+        /// The file is filled and fitted while the folder is still .new-&lt;id&gt;: the save appears ready or not at all.
+        /// </summary>
+        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select)
+        {
+            return Exclusive(L, delegate
+            {
+                BuildFacts f = SaveAdapter.Detect(buildDir);
+                if (f == null || f.Gen == SaveGen.Unknown) throw new IOException("Не удалось определить формат сейва версии " + v.Name + ".");
+                if (!SaveKinds.Offered(f.Gen, true).Contains(kind)) throw new InvalidOperationException("У версии " + v.Name + " нет сейва «" + SaveKinds.Title(kind) + "».");
+                OldProgress old = null;
+                if (kind == SaveKinds.Progress && f.Gen != SaveGen.E)
+                {
+                    old = MainSave.Old(MainSave.Text(L));
+                    if (old == null) throw new InvalidOperationException("В основном сейве нет прогресса до престижей.");
+                }
+                RegData settings = null;
+                string gameFrom = null;
+                if (kind == SaveKinds.Progress)
+                {
+                    using (RegistryKey k = L.RegHive.OpenSubKey(L.RegParent + "\\" + L.RegName))
+                        if (k != null) settings = RegFile.Read(k);
+                    gameFrom = L.LiveDir;
+                }
+                List<SaveSlot> all = List(L, v.Name);
+                string name = UniqueName(all, SaveKinds.Title(kind), null);
+                return Build(L, v.Name, name, kind, null, gameFrom, settings, select, delegate (string game)
+                {
+                    SaveKinds.Fill(game, kind, f.Gen, f, old);
+                    SaveFit.Fit(game, v, buildDir, f, null);
+                });
             });
         }
 

@@ -1,0 +1,249 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace PhasmoLauncher
+{
+    /// <summary>
+    /// «Отчёт об ошибке» for the last session: a short text (fits one Telegram message) and a zip in &lt;data&gt;\reports.
+    /// Personal data is scrubbed from everything before it is shown. Nothing is sent anywhere.
+    /// </summary>
+    public static class Report
+    {
+        public const int MaxText = 3500;
+        public const int LogTail = 15;
+
+        public static string AppVersion
+        {
+            get
+            {
+                object[] a = typeof(Report).Assembly.GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
+                return a.Length > 0 ? ((AssemblyInformationalVersionAttribute)a[0]).InformationalVersion : "?";
+            }
+        }
+
+        // ------------------------------------------------------------ scrubbing
+
+        static readonly Regex SteamId = new Regex("7656119[0-9]{10}");
+        static readonly Regex UnityId = new Regex("(UnityID:?\\s*)[^\\s,;]+", RegexOptions.IgnoreCase);
+        static readonly Regex Tokens = new Regex("((?:player_id|playerId|session_token|sessionToken|access_token)[\"']?\\s*[:=]\\s*[\"']?)[^\\s,;\"']+", RegexOptions.IgnoreCase);
+        static readonly Regex Ip = new Regex("\\b([1-9][0-9]{0,2})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\b");
+
+        /// <summary>Profile path, user and machine names, UnityID, player ids and tokens, Steam IDs, IP addresses. Game versions 0.x.y.z stay.</summary>
+        public static string Scrub(string text, string profile, string user, string machine)
+        {
+            if (string.IsNullOrEmpty(text)) return text ?? "";
+            if (!string.IsNullOrEmpty(profile))
+            {
+                text = ReplaceIgnoreCase(text, profile, "%USERPROFILE%");
+                text = ReplaceIgnoreCase(text, profile.Replace('\\', '/'), "%USERPROFILE%");
+            }
+            text = UnityId.Replace(text, "$1<UnityID>");
+            text = Tokens.Replace(text, "$1<скрыто>");
+            text = SteamId.Replace(text, "<SteamID>");
+            text = Ip.Replace(text, "<IP>");
+            foreach (string name in new[] { user, machine })
+                if (!string.IsNullOrEmpty(name) && name.Length >= 3)
+                    text = Regex.Replace(text, "(?<![\\p{L}\\p{N}])" + Regex.Escape(name) + "(?![\\p{L}\\p{N}])", name == user ? "%USERNAME%" : "%COMPUTERNAME%", RegexOptions.IgnoreCase);
+            return text;
+        }
+
+        public static string Scrub(string text)
+        {
+            return Scrub(text, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.UserName, Environment.MachineName);
+        }
+
+        static string ReplaceIgnoreCase(string s, string what, string with)
+        {
+            return Regex.Replace(s, Regex.Escape(what), with.Replace("$", "$$"), RegexOptions.IgnoreCase);
+        }
+
+        // ------------------------------------------------------------ the text
+
+        static string ReadShared(string path)
+        {
+            try
+            {
+                if (path == null || !File.Exists(path)) return null;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader r = new StreamReader(fs, Encoding.UTF8, true))
+                    return r.ReadToEnd();
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>Lines of the launcher's log.txt written during the session (by their time stamps).</summary>
+        public static List<string> LogSlice(string logText, DateTime from, DateTime to)
+        {
+            List<string> r = new List<string>();
+            if (logText == null) return r;
+            bool inside = false;
+            foreach (string l in logText.Replace("\r\n", "\n").Split('\n'))
+            {
+                DateTime t;
+                if (l.Length >= 19 && DateTime.TryParseExact(l.Substring(0, 19), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out t))
+                    inside = t >= from.AddSeconds(-60) && t <= to.AddSeconds(60);
+                if (inside && l.Length > 0) r.Add(l);
+            }
+            return r;
+        }
+
+        static string ResultText(SessionRecord r)
+        {
+            switch (r.Result)
+            {
+                case "ok": return "сеанс закончен, сейв возвращён";
+                case "running": return "сеанс не закончен (идёт или оборвался)";
+                case "prepare-failed": return "сейв не подготовлен: " + r.Error;
+                case "game-failed": return "игра не запустилась или сеанс сломался: " + r.Error;
+                case "restore-failed": return "сейв не вернулся: " + r.Error;
+            }
+            return r.Result + (r.Error != null ? ": " + r.Error : "");
+        }
+
+        /// <summary>Player.log of the session: after the return it lies in &lt;save&gt;\game.</summary>
+        public static string PlayerLogPath(SaveLayout L, SessionRecord r, string name)
+        {
+            if (r == null || r.Version == null || r.Slot == null) return null;
+            SaveSlot s = Slots.Find(L, r.Version, r.Slot);
+            return s == null ? null : Path.Combine(s.GameDir, name);
+        }
+
+        /// <summary>The short text (scrubbed, at most MaxText characters).</summary>
+        public static string Text(SaveLayout L, SessionRecord r)
+        {
+            if (r == null) return "Отчёт об ошибке · лаунчер " + AppVersion + "\nСеансов ещё не было.";
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            GameLogResult g = GameLog.Analyze(ReadShared(PlayerLogPath(L, r, "Player.log")));
+            string crash;
+            r.Extra.TryGetValue("crash", out crash);
+            string gen;
+            r.Extra.TryGetValue("gen", out gen);
+
+            StringBuilder head = new StringBuilder();
+            head.Append("Отчёт об ошибке · лаунчер ").Append(AppVersion).Append(" · Windows ").Append(Environment.OSVersion.Version.ToString()).Append('\n');
+            head.Append("Версия ").Append(r.Version ?? "?");
+            if (!string.IsNullOrEmpty(gen)) head.Append(" (поколение ").Append(gen).Append(')');
+            head.Append(" · сейв «").Append(r.SlotName ?? r.Slot ?? "?").Append('»');
+            if (r.Fit.Count > 0) head.Append(" · Fit: ").Append(string.Join("; ", r.Fit.ToArray()));
+            head.Append('\n');
+            head.Append("Сеанс ").Append(r.Started.ToString("dd.MM HH:mm", inv));
+            if (r.Ended > r.Started) head.Append('–').Append(r.Ended.ToString("HH:mm", inv));
+            head.Append(" · ").Append(ResultText(r));
+            if (!string.IsNullOrEmpty(crash)) head.Append(" · игра вылетела (").Append(Path.GetFileName(crash)).Append(')');
+            if (r.ExitCode != int.MinValue) head.Append(" · код выхода ").Append(r.ExitCode.ToString(inv));
+            head.Append('\n');
+            head.Append("Видеокарта: ").Append(g.Gpu ?? "не видно в логе").Append(" · Онлайн: ");
+            string online = g.OnlineText();
+            head.Append(online.Length > 0 ? online : "не определено").Append('\n');
+
+            List<string> problems = new List<string>();
+            if (g.Rejected != null) problems.Add(g.Rejected);
+            if (g.FromCloud) problems.Add("Игра взяла сейв из облака (RevertToCloudBackup)");
+            string st;
+            if (r.Extra.TryGetValue("stats", out st)) problems.Add(st);
+            foreach (string e in g.Errors) problems.Add(e);
+            if (g.ErrorCount > 0) problems.Add("Всего строк с Exception: " + g.ErrorCount);
+
+            List<string> tail = LogSlice(ReadShared(Log.FilePath), r.Started, r.Ended > r.Started ? r.Ended : DateTime.Now);
+            if (tail.Count > LogTail) tail = tail.GetRange(tail.Count - LogTail, LogTail);
+
+            // fit into MaxText: problems first, then as much of the log tail as fits
+            StringBuilder sb = new StringBuilder(head.ToString());
+            sb.Append(problems.Count > 0 ? "Проблемы:\n" : "Проблемы: в логе игры не найдено\n");
+            foreach (string p in problems)
+            {
+                string line = "  " + p + "\n";
+                if (sb.Length + line.Length > MaxText - 200) { sb.Append("  …\n"); break; }
+                sb.Append(line);
+            }
+            sb.Append("Лаунчер: последние строки журнала этого сеанса\n");
+            List<string> fit = new List<string>();
+            int room = MaxText - sb.Length;
+            for (int i = tail.Count - 1; i >= 0; i--)
+            {
+                string line = "  " + (tail[i].Length > 220 ? tail[i].Substring(0, 220) + "…" : tail[i]) + "\n";
+                if (line.Length > room) break;
+                fit.Insert(0, line);
+                room -= line.Length;
+            }
+            foreach (string l in fit) sb.Append(l);
+            string text = Scrub(sb.ToString().TrimEnd('\n'));
+            return text.Length > MaxText ? text.Substring(0, MaxText - 1) + "…" : text;
+        }
+
+        // ------------------------------------------------------------ the archive
+
+        /// <summary>
+        /// reports\&lt;date&gt; &lt;version&gt;.zip: the text, Player.log and Player-prev.log of the session, Player.log of the crash,
+        /// the launcher log of the session, slot.ini, build.ini, last-session.ini; the save only if asked. All text scrubbed.
+        /// </summary>
+        public static string Zip(SaveLayout L, SessionRecord r, string text, bool withSave)
+        {
+            string dir = Path.Combine(L.DataDir, "reports");
+            Directory.CreateDirectory(dir);
+            string name = DateTime.Now.ToString("yyyy-MM-dd HH-mm", CultureInfo.InvariantCulture) + " " + (r != null && r.Version != null ? r.Version : "лаунчер");
+            foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
+            string zip = Path.Combine(dir, name + ".zip");
+            int n = 2;
+            while (File.Exists(zip)) zip = Path.Combine(dir, name + " (" + (n++) + ").zip");
+            string tmp = zip + ".tmp";
+            if (File.Exists(tmp)) File.Delete(tmp);
+            using (FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (ZipArchive za = new ZipArchive(fs, ZipArchiveMode.Create, true))
+                {
+                    AddText(za, "отчёт.txt", text);
+                    if (r != null)
+                    {
+                        AddText(za, "Player.log", ReadShared(PlayerLogPath(L, r, "Player.log")));
+                        AddText(za, "Player-prev.log", ReadShared(PlayerLogPath(L, r, "Player-prev.log")));
+                        string crash;
+                        if (r.Extra.TryGetValue("crash", out crash)) AddText(za, "crash-Player.log", ReadShared(Path.Combine(crash, "Player.log")));
+                        List<string> slice = LogSlice(ReadShared(Log.FilePath), r.Started, r.Ended > r.Started ? r.Ended : DateTime.Now);
+                        AddText(za, "лаунчер-log.txt", string.Join("\r\n", slice.ToArray()));
+                        AddText(za, "last-session.ini", ReadShared(Path.Combine(L.DataDir, SessionRecord.FileName)));
+                        SaveSlot s = r.Version != null && r.Slot != null ? Slots.Find(L, r.Version, r.Slot) : null;
+                        if (s != null)
+                        {
+                            AddText(za, "slot.ini", ReadShared(Path.Combine(s.Dir, "slot.ini")));
+                            if (withSave && Directory.Exists(s.GameDir))
+                                foreach (string f in new[] { SaveAdapter.FileB, SaveAdapter.FileC, SaveAdapter.FileDE })
+                                {
+                                    string p = Path.Combine(s.GameDir, f);
+                                    if (!File.Exists(p)) continue;
+                                    ZipArchiveEntry e = za.CreateEntry("сейв/" + f, CompressionLevel.Optimal);
+                                    using (FileStream src = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                                    using (Stream dst = e.Open()) src.CopyTo(dst);
+                                }
+                        }
+                        string build;
+                        if (r.Extra.TryGetValue("build", out build)) AddText(za, "build.ini", ReadShared(Path.Combine(build, "build.ini")));
+                    }
+                }
+                fs.Flush(true);
+            }
+            File.Move(tmp, zip);
+            Log.Write("Отчёт об ошибке: " + zip);
+            return zip;
+        }
+
+        static void AddText(ZipArchive za, string name, string text)
+        {
+            if (text == null) return;
+            ZipArchiveEntry e = za.CreateEntry(name, CompressionLevel.Optimal);
+            using (Stream s = e.Open())
+            {
+                byte[] b = new UTF8Encoding(true).GetBytes(Scrub(text));
+                byte[] bom = new UTF8Encoding(true).GetPreamble();
+                s.Write(bom, 0, bom.Length);
+                s.Write(b, 0, b.Length);
+            }
+        }
+    }
+}

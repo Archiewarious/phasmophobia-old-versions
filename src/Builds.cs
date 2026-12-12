@@ -39,6 +39,7 @@ namespace PhasmoLauncher
         public long Size = -1;
         public string Manifest;
         public string Downloaded;
+        public long Own = -1;          // bytes only this build has (hard links, 6з); -1: not counted
 
         public string Exe { get { return Path.Combine(Dir, "Phasmophobia.exe"); } }
     }
@@ -160,6 +161,7 @@ namespace PhasmoLauncher
                             b.Manifest = i.Get("build", "manifest");
                             b.Size = i.GetLong("build", "size", -1);
                             b.Downloaded = i.Get("build", "downloaded");
+                            b.Own = i.GetLong("dedup", "own", -1);
                         }
                         r.Add(b);
                     }

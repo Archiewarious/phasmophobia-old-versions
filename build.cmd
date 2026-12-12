@@ -17,7 +17,7 @@ for %%f in (fonts\*.ttf fonts\*.txt) do set "RES=!RES! "/resource:%%f,fonts.%%~n
 "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 /warnaserror+ /codepage:65001 ^
   /win32manifest:app.manifest /win32icon:app.ico "/out:%OUT%" ^
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
-  /r:System.IO.Compression.dll !RES! ^
+  /r:System.IO.Compression.dll /r:System.Web.Extensions.dll !RES! ^
   src\*.cs
 if errorlevel 1 exit /b 1
 echo Готово: %OUT%

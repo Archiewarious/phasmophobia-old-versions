@@ -43,6 +43,13 @@ namespace PhasmoLauncher
             return null;
         }
 
+        /// <summary>Keys of a section in file order (none if there is no such section).</summary>
+        public List<string> Keys(string section)
+        {
+            Dictionary<string, string> s;
+            return data.TryGetValue(section, out s) ? new List<string>(s.Keys) : new List<string>();
+        }
+
         public string Get(string section, string key, string def)
         {
             string v = Get(section, key);
@@ -100,6 +107,7 @@ namespace PhasmoLauncher
         public List<string> Files = new List<string>();
         public List<string> Dirs = new List<string>();
         public long Bytes;
+        public long OwnBytes;   // files with one name only: what deleting frees (others stay with another build, 6з)
     }
 
     public static class FileUtil
@@ -210,7 +218,11 @@ namespace PhasmoLauncher
                     else
                     {
                         plan.Files.Add(e.FullName);
-                        plan.Bytes += ((FileInfo)e).Length;
+                        long len = ((FileInfo)e).Length;
+                        plan.Bytes += len;
+                        uint vol, links;
+                        ulong idx;
+                        if (!Native.FileId(e.FullName, out vol, out idx, out links) || links <= 1) plan.OwnBytes += len;
                     }
                 }
             }

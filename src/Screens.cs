@@ -347,16 +347,37 @@ namespace PhasmoLauncher
             float sw = 10 + 14 + 6 + c.W("Настройки", sf) + 10;
             RectangleF sb = new RectangleF(w - 16 - sw, r.Y + 4, sw, 28);
 
-            // Version, author and source links left of "Настройки"; hidden when the items on the left need the room
-            string ver = "v" + AppVersion + " · автор ";
-            float cw = c.W(ver, f) + c.W("archiewarious", f) + c.W(" · ", f) + c.W("код на GitHub", f);
-            float cx = sb.X - 12 - cw;
-            if (cx > x + 18)
+            // a newer release: «Доступна X — Обновить» instead of the version (6б)
+            if (updateVersion != null)
             {
-                cx += c.Text(ver, f, Th.Text3, cx, cy);
-                cx += StatusLink(c, "st:tg", cx, cy, "archiewarious", TelegramUrl);
-                cx += c.Text(" · ", f, Th.Text3, cx, cy);
-                StatusLink(c, "st:src", cx, cy, "код на GitHub", SourceUrl);
+                string ut = updating ? "Скачиваю " + updateVersion + "…" : "Доступна " + updateVersion + " — Обновить";
+                float uw = c.W(ut, f);
+                float ux = sb.X - 12 - uw;
+                if (ux > x + 18)
+                {
+                    Color uc = updating ? Th.Text3 : Hover("st:update") ? Th.Text : Th.Accent;
+                    c.Text(ut, f, uc, ux, cy);
+                    if (!updating)
+                    {
+                        float ul = cy + Th.TextHeight(f) / 2 - 1;
+                        c.Line(ux, ul, ux + uw, ul, uc, 1);
+                        AddHot(new RectangleF(ux - 2, cy - 11, uw + 4, 22), "st:update", DoUpdate);
+                    }
+                }
+            }
+            else
+            {
+                // Version, author and source links left of "Настройки"; hidden when the items on the left need the room
+                string ver = "v" + AppVersion + " · автор ";
+                float cw = c.W(ver, f) + c.W("archiewarious", f) + c.W(" · ", f) + c.W("код на GitHub", f);
+                float cx = sb.X - 12 - cw;
+                if (cx > x + 18)
+                {
+                    cx += c.Text(ver, f, Th.Text3, cx, cy);
+                    cx += StatusLink(c, "st:tg", cx, cy, "archiewarious", TelegramUrl);
+                    cx += c.Text(" · ", f, Th.Text3, cx, cy);
+                    StatusLink(c, "st:src", cx, cy, "код на GitHub", SourceUrl);
+                }
             }
             bool hover = Hover("st:settings");
             if (hover) c.Fill(sb, Th.WinHover, 6);
@@ -862,8 +883,7 @@ namespace PhasmoLauncher
             else if (job != null && job.Version == v.Name) PaintDownload(c, r, v);
             else if (finishedVersion == v.Name) PaintDownload(c, r, v);
             else if (deletedVersion == v.Name && deleting == null) PaintDeleted(c, r, v);
-            else if (doneVersion == v.Name) PaintPlayed(c, r, v);
-            else PaintVersion(c, r, v);
+            else PaintVersion(c, r, v);   // after a game too: the card with a line on top (no separate screen)
         }
 
         /// <summary>Version header: tag, star button, number and release date, caption. Returns the bottom.</summary>
@@ -922,7 +942,6 @@ namespace PhasmoLauncher
             if (v == null || IsInstalled(v)) return w;
             if (v.SoloOnly) w.Add("Только одиночная игра: онлайн работает со сборки от 29.10.2020.");
             if (v.WindowsVoiceOnly) w.Add("Голос призрак слышит только через распознавание речи Windows — на Windows 11 оно почти наверняка не работает.");
-            if (v.ReadsEs3) w.Add("Читает SaveFile.es3, а не SaveFile.txt: прогресс будет старый или с нуля.");
             w.Add("Не нажимайте в игре Reset Save File: с 0.8.0.0 он стирает и облачный бэкап самой игры.");
             w.Add("Играть вместе можно только на одной и той же версии.");
             return w;
@@ -940,7 +959,7 @@ namespace PhasmoLauncher
             else { tag = "Версия"; tagCol = Th.Text3; }
             bool old = b != null && !current;
             bool del = old && deleting == v.Name;
-            if (old && b.Size > 0) tag += " · " + Gb(b.Size);
+            if (old && b.Size > 0) tag += " · " + Gb(b.Size) + (b.Own >= 0 && b.Own < b.Size - (1L << 28) ? " · своих " + Gb(b.Own) : "");
             float reserve = 0;
             if (CanDelete(v, b))
             {
@@ -962,6 +981,23 @@ namespace PhasmoLauncher
             if (del) desc = "Удаляю версию: файлы стираются навсегда, мимо корзины. Окно можно не закрывать, это займёт до пары минут.";
             Font df = Th.F(Face.Body, 15, 400);
             y += c.Para(desc, df, Th.Text2, x, y, Math.Min(560, w), 24) + 20;
+            if (v != null && !current && !del && doneVersion != v.Name)
+            {
+                // three fact lines (6ж): progression, which save, online; after a game the line about it needs the room
+                string[] facts6 = CardFacts(v, cs, b != null);
+                string[] names6 = { "Прокачка", "Сейв", "Онлайн" };
+                Font ff = Th.F(Face.Body, 14, 400);
+                bool any = false;
+                for (int i = 0; i < 3; i++)
+                {
+                    if (facts6[i] == null) continue;
+                    Label(c, names6[i], Th.Text3, x, y + 10);
+                    c.Fit(facts6[i], ff, Th.Text, x + 96, y + 10, w - 96);
+                    y += 22;
+                    any = true;
+                }
+                if (any) y += 14;
+            }
 
             string size, save;
             if (current) { size = "Уже установлена в Steam"; save = "Ваш основной"; }
@@ -981,6 +1017,11 @@ namespace PhasmoLauncher
                 InfoCards(c, x, y, w, size, save);
                 y += 66;
             }
+            if (doneVersion == v.Name && doneCloudBack)
+            {
+                float ch = PaintCloudResult(c, x, y + 16, w);   // the cloud restore after this game
+                if (ch > 0) y += 16 + ch;
+            }
 
             // bottom: button and caption (a downloaded old version shows the cloud checkbox instead of the caption)
             string note;
@@ -991,6 +1032,7 @@ namespace PhasmoLauncher
             bool busy = sessionVersion != null;
             string first = null;     // important line above the warnings
             bool firstWarn = false;  // ...and it is an error
+            bool firstReport = false;  // ...with «Отчёт об ошибке» under it
             bool cloudHere = cloudBusy && cloudThen != null && v != null && cloudThen.Name == v.Name;
             if (current)
             {
@@ -1011,6 +1053,7 @@ namespace PhasmoLauncher
                     first = "Выключаю облако Steam для Phasmophobia, Steam перезапускается, это 1–2 минуты." +
                             (cloudProgress != null ? " Сейчас: " + char.ToLower(cloudProgress[0]) + cloudProgress.Substring(1) : "");
                 else if (cloudErrorVersion == v.Name && cloudError != null) { first = cloudError; firstWarn = true; }
+                else if (doneVersion == v.Name) { first = DoneLine(v, out firstWarn); firstReport = firstWarn; }
                 else if (cloudBackRunning) first = "Steam перезапускается: программа возвращает облако после прошлой игры. Подождите 1–2 минуты.";
                 else if (env.CloudEnabled != false && !del)
                     first = CloudBackWanted ? "Облако Steam включено: перед игрой программа выключит его сама (Steam перезапустится, 1–2 минуты), а после игры вернёт."
@@ -1074,6 +1117,7 @@ namespace PhasmoLauncher
                 c.Circle(x + 3, wy + 9.75f, 2.5f, top ? (firstWarn ? Th.Err : Th.Accent) : Th.Warn);
                 c.Para(s, wf, top ? Th.Text : Th.Text2, x + 14, wy, w - 14, 19.5f);
                 wy += hh + 4;
+                if (top && firstReport) Link(c, "pane:report", x + 14, upper - 16 - 11, "Отчёт об ошибке", OpenReport);   // left of «Открыть папку»
             }
         }
 
@@ -1171,45 +1215,8 @@ namespace PhasmoLauncher
             c.Para("Окно программы можно закрыть, всё вернётся и без него.", Th.F(Face.Hand, 24, 600), Th.Accent, x, y, w, 28.8f);
         }
 
-        void PaintPlayed(Canvas c, RectangleF r, GameVersion v)
-        {
-            float x = r.X + 48, y = r.Y + 36, w = r.Width - 96, bottom = r.Bottom - 32;
-            Label(c, "Игра закрыта", Th.Accent, x, y + 9);
-            y += 18 + 16;
-            y += c.Para("ВАШ СЕЙВ НА МЕСТЕ", Th.F(Face.Head, 52, 500), Th.Text, x, y, w, 54.6f) + 16;
-            SaveSlot ds = SlotById(v.Name, doneSlot);
-            string where = ds != null ? " записан в сейв «" + ds.Name + "»." : " сохранён отдельно и будет ждать следующего раза.";
-            y += c.Para("Текущая версия снова открывается со своим прогрессом. Прогресс " + v.Name + where,
-                Th.F(Face.Body, 15, 400), Th.Text2, x, y, Math.Min(560, w), 24) + 14;
-            if (ds != null)
-            {
-                // freeze the moment: a copy of this save (progress keeps going into the save itself)
-                Font f = Th.F(Face.Body, 14, 400);
-                GameVersion cv = v;
-                string sid = ds.Id;
-                if (doneCopy == null)
-                {
-                    float lx = x + c.Text("Хотите заморозить этот момент? ", f, Th.Text2, x, y + 11);
-                    Link(c, "done:copy", lx, y + 11, "Сохранить копию этого сейва", delegate { CopyDoneSlot(cv, sid); });
-                }
-                else
-                {
-                    float lx = x + c.Text("Копия сохранена: «" + doneCopy + "». ", f, Th.Text2, x, y + 11);
-                    Link(c, "done:slots", lx, y + 11, "Сейвы этой версии", delegate { OpenSlots(cv); });
-                }
-                y += 22 + 20;
-            }
-            if (doneCloudBack) PaintCloudResult(c, x, y, w);
-            GameVersion pv = v;
-            bool old = !IsInstalled(v);   // the same checkbox under every old-version play button (cloudBack from settings.ini)
-            float by = bottom - 60 - (old ? 12 + CloudBackH(c, w) : 0);
-            Big(c, "pane:again", new RectangleF(x, by, w, 60), "Играть снова", BuildFor(v) != null ? Kind.Primary : Kind.Disabled, Ico.Play,
-                delegate { PlayVersion(pv); });
-            if (old) PaintCloudBack(c, x, by + 60 + 12, w);
-        }
-
         /// <summary>"Игра закрыта" banner: progress of the cloud restore (the checkbox was on).</summary>
-        void PaintCloudResult(Canvas c, float x, float y, float w)
+        float PaintCloudResult(Canvas c, float x, float y, float w)
         {
             CloudBackStatus s = cloudBack;
             string main, extra = null;
@@ -1224,7 +1231,7 @@ namespace PhasmoLauncher
             else if (s.State == "none") main = "Облако Steam уже включено.";
             else if (s.State == "test") main = "Проверка: облако пора включать.";
             else { main = "Облако Steam не включено: " + s.Text + "."; warn = true; }
-            if (main == null) return;
+            if (main == null) return 0;
             Font f = Th.F(Face.Body, 14, 400), ef = Th.F(Face.Body, 13, 400);
             float tw = w - 32 - 20 - 12;
             float h = 14 + c.ParaH(main, f, tw, 21) + (extra != null ? 4 + c.ParaH(extra, ef, tw, 19.5f) : 0) + 14;
@@ -1234,6 +1241,7 @@ namespace PhasmoLauncher
             float ty = y + 14;
             ty += c.Para(main, f, Th.Text, x + 16 + 20 + 12, ty, tw, 21);
             if (extra != null) c.Para(extra, ef, Th.Text2, x + 16 + 20 + 12, ty + 4, tw, 19.5f);
+            return h;
         }
 
         // ------------------------------------------------------------ download
@@ -1414,13 +1422,17 @@ namespace PhasmoLauncher
             RectangleF r = new RectangleF(x, y, w, 56);
             c.Box(r, Th.Card, Th.CardLine2, 12);
             Floppy(c, x + 16, y + 19, 18, Th.Accent);
-            string bt = "Сменить или сохранить";
-            float bw = BtnW(c, bt, 36, Ico.None);
+            string bt = "Сменить или сохранить", et = "Изменить";
+            float bw = BtnW(c, bt, 36, Ico.None), ew = BtnW(c, et, 36, Ico.None);
             GameVersion sv = v;
+            SaveSlot ss = s;
             Btn(c, "pane:slots", new RectangleF(x + w - 10 - bw, y + 10, bw, 36), bt, enabled ? Kind.Ghost : Kind.Disabled, Ico.None, delegate { OpenSlots(sv); });
+            bool canEdit = enabled && GenOf(v) != SaveGen.Unknown && BuildFor(v) != null;
+            Btn(c, "pane:edit", new RectangleF(x + w - 10 - bw - 8 - ew, y + 10, ew, 36), et, canEdit ? Kind.Ghost : Kind.Disabled, Ico.None, delegate { OpenEdit(sv, ss); });
             Font nf = Th.F(Face.Body, 15, 600), wf = Th.F(Face.Body, 14, 400);
-            float lx = x + 16 + 18 + 12, cy = y + 28, end = x + w - 10 - bw - 16;
-            string when = " · " + s.When;
+            float lx = x + 16 + 18 + 12, cy = y + 28, end = x + w - 10 - bw - 8 - ew - 16;
+            string nums = SlotNumbers(v, s);
+            string when = (nums.Length > 0 ? " · " + nums : "") + " · " + s.When;
             lx += c.Text("Сейв: ", wf, Th.Text2, lx, cy);
             lx += c.Fit(s.Name, nf, Th.Text, lx, cy, Math.Max(60, end - lx - c.W(when, wf)));
             c.Fit(when, wf, Th.Text2, lx, cy, end - lx);
@@ -1481,8 +1493,7 @@ namespace PhasmoLauncher
 
             // new save
             float nx = x + c.Text("Новый сейв:", Th.F(Face.Body, 14, 600), Th.Text2, x, y + 20) + 14;
-            nx = BtnLeft(c, "slots:new-empty", nx, y, 40, "Пустой", Kind.Ghost, Ico.None, delegate { SlotNew(false); }) + 10;
-            BtnLeft(c, "slots:new-main", nx, y, 40, "Копия вашего основного", Kind.Ghost, Ico.None, delegate { SlotNew(true); });
+            NewSlotButtons(c, v, nx, y);
             y += 40 + 18;
             c.Line(x, y + .5f, x + iw, y + .5f, Th.Line, 1);
             y += 1 + 18;
@@ -1542,6 +1553,9 @@ namespace PhasmoLauncher
             if (modal == Over.SaveChoice) PaintSaveChoice(c, w, h);
             else if (modal == Over.Delete) PaintDeleteAsk(c, w, h);
             else if (modal == Over.Saves) PaintSlots(c, w, h);
+            else if (modal == Over.Edit) PaintEdit(c, w, h);
+            else if (modal == Over.Report) PaintReport(c, w, h);
+            else if (modal == Over.Backups) PaintBackups(c, w, h);
             else PaintSettings(c, w, h);
         }
 
@@ -1598,44 +1612,7 @@ namespace PhasmoLauncher
             return d;
         }
 
-        void PaintSaveChoice(Canvas c, float w, float h)
-        {
-            GameVersion v = pending;
-            if (v == null) return;
-            float dw = Math.Min(640, w - 40), iw = dw - 64;
-            float ow = (iw - 12) / 2;
-            Font tf = Th.F(Face.Body, 17, 700), of = Th.F(Face.Body, 14, 400);
-            string[] titles = { "Пустой сейв", "Копия вашего" };
-            string[] texts = { "Начнёте с нуля, как в первый раз.", "Ваш прогресс в копии. Оригинал не меняется и вернётся после игры." };
-            float oh = 0;
-            foreach (string t in texts) oh = Math.Max(oh, 20 + 23 + 8 + c.ParaH(t, of, ow - 44, 21) + 20 + 2);
-            string foot = "Получится «Сейв 1» версии " + v.Name + ". Потом можно завести ещё сейвы: «Сменить или сохранить» над «Играть»." +
-                          (v.ReadsEs3 ? " Эта версия читает SaveFile.es3, поэтому прогресс в копии будет старый." : "");
-            Font ff = Th.F(Face.Body, 13, 400);
-            float cancelW = BtnW(c, "Отмена", 48, Ico.None);
-            float fh = Math.Max(48, c.ParaH(foot, ff, iw - cancelW - 12, 19.5f));
-            float dh = 32 + 16 + 18 + 36 + 18 + oh + 18 + fh + 32;
-            RectangleF d = Dialog(c, w, h, dh);
-            float x = d.X + 32, y = d.Y + 32;
-            Label(c, "Первый запуск " + v.Name, Th.Accent, x, y + 8);
-            y += 16 + 18;
-            c.Text("С КАКОГО СЕЙВА НАЧАТЬ?", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18);
-            y += 36 + 18;
-            for (int i = 0; i < 2; i++)
-            {
-                RectangleF o = new RectangleF(x + i * (ow + 12), y, ow, oh);
-                string id = "save:" + i;
-                bool hover = Hover(id);
-                c.Box(o, hover ? Th.OkBg : Th.Card, hover ? Th.Accent : Th.Line2, 14);
-                c.Text(titles[i], tf, Th.Text, o.X + 22, o.Y + 20 + 11.5f);
-                c.Para(texts[i], of, Th.Text2, o.X + 22, o.Y + 20 + 23 + 8, ow - 44, 21);
-                bool copy = i == 1;
-                AddHot(o, id, delegate { PickSave(copy); });
-            }
-            y += oh + 18;
-            c.Para(foot, ff, Th.Text3, x, y + (fh - c.ParaH(foot, ff, iw - cancelW - 12, 19.5f)) / 2, iw - cancelW - 12, 19.5f);
-            BtnRight(c, "save:cancel", x + iw, y + (fh - 48) / 2, 48, "Отмена", Kind.Ghost, Ico.None, CloseModal);
-        }
+        float settingsScroll;   // the settings window is taller than a short main window: it scrolls with the wheel
 
         void PaintSettings(Canvas c, float w, float h)
         {
@@ -1657,9 +1634,26 @@ namespace PhasmoLauncher
                 : "Перед игрой в старую версию программа выключает облако сама. Здесь — вручную, если нужно. Steam перезапустится, это 1–2 минуты. Остальные игры не затрагиваются.";
             float cbw = BtnW(c, cloudBtn, 40, Ico.None);
             float s3h = 22 + 8 + c.ParaH(cloudText, f14, iw - cbw - 20, 21);
-            float dh = 32 + 36 + 22 + 64 + 18 + 1 + 18 + s3h + 18 + 1 + 18 + s2h + 18 + 1 + 18 + 40 + 6 + 19 + 28 + 48 + 32;
+            string[][] opts =
+            {
+                new[] { "set:stats", "Переносить статистику в актуальную версию", "Смерти, фото, призраки и карты из старой версии 0.7+ прибавляются к основному сейву, перед этим — резервная копия." },
+                new[] { "set:carry", "Брать звук, мышь, микрофон и экран из актуальной", "Если поменять их в старой версии, при следующем запуске вернутся как в актуальной. Графика у каждого сейва своя." },
+                new[] { "set:dedup", "Хранить одинаковые файлы версий один раз", "Одинаковые файлы скачанных версий на одном диске занимают место один раз (жёсткие ссылки)." },
+            };
+            bool[] optOn = { StatsSyncWanted, SettingsFromMainWanted, DedupWanted };
+            Action[] optDo = { ToggleStatsSync, ToggleSettingsFromMain, ToggleDedup };
+            float s4h = 0;
+            foreach (string[] o in opts) s4h += 21 + 2 + c.ParaH(o[2], f13, iw - 28, 19.5f) + 12;
+            s4h -= 12;
+            float dh = 32 + 36 + 22 + 64 + 18 + 1 + 18 + s3h + 18 + 1 + 18 + s4h + 18 + 1 + 18 + s2h + 18 + 1 + 18 + 40 + 6 + 19 + 28 + 48 + 32;
+            float fullH = dh;
+            dh = Math.Min(dh, h - 40);
+            settingsScroll = Math.Max(0, Math.Min(fullH - dh, settingsScroll));
             RectangleF d = Dialog(c, w, h, dh);
-            float x = d.X + 32, y = d.Y + 32;
+            int hot0 = hots.Count;
+            GraphicsState gs = c.G.Save();
+            c.G.SetClip(d, CombineMode.Intersect);
+            float x = d.X + 32, y = d.Y + 32 - settingsScroll;
             c.Text("НАСТРОЙКИ", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18);
             y += 36 + 22;
 
@@ -1682,6 +1676,22 @@ namespace PhasmoLauncher
             c.Para(cloudText, f14, Th.Text2, x, y + 22 + 8, iw - cbw - 20, 21);
             BtnRight(c, "set:cloud", x + iw, y, 40, cloudBtn, cloudBusy || cloudBackRunning ? Kind.Disabled : Kind.Ghost, Ico.None, ToggleCloud);
             y += s3h + 18;
+            c.Line(x, y + .5f, x + iw, y + .5f, Th.Line, 1);
+            y += 1 + 18;
+
+            // old versions: statistics (6к), settings from the current version (6д), identical files once (6з)
+            for (int i = 0; i < opts.Length; i++)
+            {
+                float oh = 21 + 2 + c.ParaH(opts[i][2], f13, iw - 28, 19.5f);
+                Action act = optDo[i];
+                AddHot(new RectangleF(x - 6, y - 4, iw + 12, oh + 8), opts[i][0], act);
+                if (Hover(opts[i][0])) c.Fill(new RectangleF(x - 6, y - 4, iw + 12, oh + 8), Th.WinHover, 6);
+                CheckMark(c, x, y + 1.5f, optOn[i], Th.Accent);
+                c.Text(opts[i][1], Th.F(Face.Body, 15, 600), Th.Text, x + 28, y + 10.5f);
+                c.Para(opts[i][2], f13, Th.Text2, x + 28, y + 23, iw - 28, 19.5f);
+                y += oh + 12;
+            }
+            y += -12 + 18;
             c.Line(x, y + .5f, x + iw, y + .5f, Th.Line, 1);
             y += 1 + 18;
 
@@ -1708,13 +1718,25 @@ namespace PhasmoLauncher
             float dbw = BtnW(c, "Открыть папку с данными", 40, Ico.None);
             BtnRight(c, "set:data", x + dbw, y, 40, "Открыть папку с данными", Kind.Ghost, Ico.None, delegate { OpenPath(layout.DataDir, true); });
             float lx = x + dbw + 24;
-            lx += Link(c, "set:backups", lx, y + 20, "Папка бэкапов", delegate { OpenPath(layout.BackupsDir, true); }) + 20;
-            Link(c, "set:log", lx, y + 20, "log.txt", delegate { OpenPath(Path.Combine(layout.DataDir, "log.txt"), false); });
+            lx += Link(c, "set:backups", lx, y + 20, "Резервные копии", OpenBackups) + 20;
+            lx += Link(c, "set:log", lx, y + 20, "log.txt", delegate { OpenPath(Path.Combine(layout.DataDir, "log.txt"), false); }) + 20;
+            Link(c, "set:report", lx, y + 20, "Отчёт об ошибке", OpenReport);
             c.Fit("Сейвы старых версий, бэкапы вашего сейва и настройки программы", f13, Th.Text3, x, y + 40 + 6 + 9.5f, iw);
             y += 40 + 6 + 19 + 28;
 
             Link(c, "set:wizard", x, y + 24, "Пройти первый запуск заново", delegate { OpenWizard(1, false); });
             BtnRight(c, "set:close", x + iw, y, 48, "Закрыть", Kind.Ghost, Ico.None, CloseModal);
+            c.G.Restore(gs);
+            if (fullH <= dh) return;
+            // what scrolled out of the window can't be clicked through the overlay; a thin bar shows where we are
+            for (int i = hots.Count - 1; i >= hot0; i--)
+            {
+                RectangleF r = RectangleF.Intersect(hots[i].R, d);
+                if (r.Width <= 0 || r.Height <= 0) hots.RemoveAt(i);
+                else hots[i].R = r;
+            }
+            float track = d.Height - 32, bar = Math.Max(40, track * dh / fullH);
+            c.Fill(new RectangleF(d.Right - 8, d.Y + 16 + (track - bar) * settingsScroll / (fullH - dh), 4, bar), Th.Line2, 2);
         }
     }
 }

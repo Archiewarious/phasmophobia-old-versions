@@ -396,6 +396,9 @@ static partial class Tests
         l.GameCheck = delegate { return gameRunning; };
         Guard(l);
         CopyAll(sourceCopy, l.LiveDir, false);
+        // these tests check the swap itself: the save's settings byte for byte. Carrying settings from the main key (6д) has its own test.
+        Directory.CreateDirectory(l.DataDir);
+        File.WriteAllText(Path.Combine(l.DataDir, "settings.ini"), "[settings]\r\nsettingsFromMain=0\r\n");
 
         Registry.CurrentUser.DeleteSubKeyTree(TestRegRoot + "\\" + name, false);
         FillTestKey(l);
@@ -1670,6 +1673,8 @@ static partial class Tests
         l.GameCheck = delegate { return gameRunning; };
         Guard(l);
         CopyAll(sourceCopy, l.LiveDir, false);
+        Directory.CreateDirectory(l.DataDir);   // settings byte for byte, as in NewLayout
+        File.WriteAllText(Path.Combine(l.DataDir, "settings.ini"), "[settings]\r\nsettingsFromMain=0\r\n");
         Registry.CurrentUser.DeleteSubKeyTree(TestRegRoot + "\\session", false);
         FillTestKey(l);
         ClearReports();
@@ -2170,10 +2175,14 @@ static partial class Tests
         new[] { "library", "0.8.1.7", "6-игра-2-скачана" },
         new[] { "playing", "0.8.1.7", "6-игра-3-идёт" },
         new[] { "played", "0.8.1.7", "6-игра-4-закрыта" },
-        new[] { "played-copied", "0.8.1.7", "6-игра-4-закрыта-копия-сохранена" },
+        new[] { "edit", "0.8.1.7", "6-игра-8-изменить" },
+        new[] { "played-problem", "0.8.1.7", "6-игра-4-закрыта-вылетела" },
+        new[] { "report", "0.8.1.7", "6-игра-9-отчёт-об-ошибке" },
+        new[] { "backups", "0.8.1.7", "7-настройки-резервные-копии" },
         new[] { "saves", "0.8.1.7", "6-игра-6-сейвы-версии" },
         new[] { "saves-rename", "0.8.1.7", "6-игра-7-сейвы-переименование" },
         new[] { "settings", "0.8.1.7", "7-настройки" },
+        new[] { "settings-end", "0.8.1.7", "7-настройки-низ" },
         new[] { "play-cloudback", "0.8.1.7", "6-игра-2-галочка-облака" },
         new[] { "play-cloud-on", "0.8.1.7", "6-игра-2-облако-включено" },
         new[] { "play-cloud-off", "0.8.1.7", "6-игра-2-выключаю-облако" },
