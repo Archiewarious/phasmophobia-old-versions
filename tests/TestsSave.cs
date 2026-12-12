@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -892,13 +892,17 @@ static partial class Tests
         SessionRecord rec = SessionRecord.Begin(l, "0.8.1.7", slot.Id);
         rec.SlotName = slot.Name;
         rec.Extra["gen"] = "D";
+        rec.Extra["before"] = "уровень 5";
+        rec.Extra["after"] = "уровень 6";
         rec.ExitCode = -1;
         rec.End("ok", null);
+        File.WriteAllText(Path.Combine(l.DataDir, "log.txt"), "журнал лаунчера C:\\Users\\" + Environment.UserName + "\\x\n");
         string text = PhasmoLauncher.Report.Text(l, rec);
         Info(text.Substring(0, Math.Min(400, text.Length)).Replace("\n", " ⏎ "));
         Check(text.Length <= PhasmoLauncher.Report.MaxText, "текст до 3500 знаков: " + text.Length);
         Check(text.StartsWith("Отчёт об ошибке · лаунчер ") && text.Contains("Версия 0.8.1.7 (поколение D)") && text.Contains("Radeon RX 580")
               && text.Contains("код выхода -1") && text.Contains("PrestigeScreen"), "шапка, видеокарта, код, ошибки");
+        Check(text.Contains("Сейв: ") && text.Contains("до игры: уровень 5") && text.Contains("после: уровень 6") && text.Contains("Галочки: "), "вид сейва, прогресс до и после, галочки");
         Check(Environment.UserName.Length < 3 || !text.Contains("\\" + Environment.UserName + "\\"), "в тексте нет имени пользователя");
 
         string zip = PhasmoLauncher.Report.Zip(l, rec, text, false);
@@ -907,6 +911,12 @@ static partial class Tests
             List<string> names = new List<string>();
             foreach (System.IO.Compression.ZipArchiveEntry e in za.Entries) names.Add(e.FullName);
             Check(names.Contains("отчёт.txt") && names.Contains("Player.log") && names.Contains("slot.ini") && names.Contains("last-session.ini"), "в архиве: " + string.Join(", ", names.ToArray()));
+            Check(names.Contains("лаунчер-log-полный.txt") && !names.Exists(delegate (string n) { return n.EndsWith(".dmp"); }), "полный журнал лаунчера есть, дампов нет");
+            using (StreamReader rd = new StreamReader(za.GetEntry("лаунчер-log-полный.txt").Open()))
+            {
+                string lg = rd.ReadToEnd();
+                Check(Environment.UserName.Length < 3 || lg.IndexOf("\\" + Environment.UserName + "\\", StringComparison.OrdinalIgnoreCase) < 0, "журнал лаунчера вычищен");
+            }
             Check(!names.Exists(delegate (string n) { return n.StartsWith("сейв/"); }), "сейв не приложен по умолчанию");
             using (StreamReader rd = new StreamReader(za.GetEntry("Player.log").Open()))
             {

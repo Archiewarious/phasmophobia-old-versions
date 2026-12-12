@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -67,6 +67,23 @@ namespace PhasmoLauncher
 
         // ------------------------------------------------------------ the text
 
+        /// <summary>"Windows 10.0.26200.7462 (25H2)": the real build (Environment.OSVersion says 6.2.9200 without an app manifest).</summary>
+        static string WindowsVersion()
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    object build = k == null ? null : k.GetValue("CurrentBuildNumber"), ubr = k == null ? null : k.GetValue("UBR");
+                    object disp = k == null ? null : k.GetValue("DisplayVersion");
+                    if (build != null)
+                        return "Windows 10.0." + build + (ubr != null ? "." + ubr : "") + (disp != null ? " (" + disp + ")" : "");
+                }
+            }
+            catch (Exception) { }
+            return "Windows " + Environment.OSVersion.Version;
+        }
+
         static string ReadShared(string path)
         {
             try
@@ -116,6 +133,22 @@ namespace PhasmoLauncher
             return s == null ? null : Path.Combine(s.GameDir, name);
         }
 
+        static string OnOff(bool on) { return on ? "вкл" : "выкл"; }
+
+        static string KindText(string from)
+        {
+            switch (from ?? "")
+            {
+                case SaveKinds.Progress: case SaveKinds.Standard: case SaveKinds.NewGame: return "«" + SaveKinds.Title(from) + "»";
+                case "copy": return "копия другого сейва";
+                case "main": return "копия основного";
+                case "empty": return "пустой";
+                case "migrated": return "перенесён из 0.1";
+                case "": return "вид не записан";
+            }
+            return from;
+        }
+
         /// <summary>The short text (scrubbed, at most MaxText characters).</summary>
         public static string Text(SaveLayout L, SessionRecord r)
         {
@@ -128,12 +161,24 @@ namespace PhasmoLauncher
             r.Extra.TryGetValue("gen", out gen);
 
             StringBuilder head = new StringBuilder();
-            head.Append("Отчёт об ошибке · лаунчер ").Append(AppVersion).Append(" · Windows ").Append(Environment.OSVersion.Version.ToString()).Append('\n');
+            head.Append("Отчёт об ошибке · лаунчер ").Append(AppVersion).Append(" · ").Append(WindowsVersion()).Append('\n');
             head.Append("Версия ").Append(r.Version ?? "?");
             if (!string.IsNullOrEmpty(gen)) head.Append(" (поколение ").Append(gen).Append(')');
             head.Append(" · сейв «").Append(r.SlotName ?? r.Slot ?? "?").Append('»');
             if (r.Fit.Count > 0) head.Append(" · Fit: ").Append(string.Join("; ", r.Fit.ToArray()));
             head.Append('\n');
+            // what the save was and what the game made of it: a cloud revert or a reset shows here at once
+            SaveSlot rs = r.Version != null && r.Slot != null ? Slots.Find(L, r.Version, r.Slot) : null;
+            string before, after;
+            r.Extra.TryGetValue("before", out before);
+            r.Extra.TryGetValue("after", out after);
+            head.Append("Сейв: ").Append(rs == null ? "не найден" : KindText(rs.From))
+                .Append(" · до игры: ").Append(before ?? "?").Append(" · после: ").Append(after ?? "?").Append('\n');
+            Ini set = Ini.Load(Path.Combine(L.DataDir, "settings.ini"));
+            head.Append("Галочки: статистика ").Append(OnOff(StatsSync.Enabled(L)))
+                .Append(" · настройки из актуальной ").Append(OnOff(SettingsCarry.Enabled(L)))
+                .Append(" · одинаковые файлы ").Append(OnOff(Dedup.Enabled(set)))
+                .Append(" · возвращать облако ").Append(OnOff(set.Get("settings", "cloudBack", "0") == "1")).Append('\n');
             head.Append("Сеанс ").Append(r.Started.ToString("dd.MM HH:mm", inv));
             if (r.Ended > r.Started) head.Append('–').Append(r.Ended.ToString("HH:mm", inv));
             head.Append(" · ").Append(ResultText(r));
@@ -201,13 +246,22 @@ namespace PhasmoLauncher
                 using (ZipArchive za = new ZipArchive(fs, ZipArchiveMode.Create, true))
                 {
                     AddText(za, "отчёт.txt", text);
+                    // the launcher's whole state: full log, its settings, unfinished journals
+                    AddText(za, "лаунчер-log-полный.txt", ReadShared(Path.Combine(L.DataDir, "log.txt")));
+                    AddText(za, "settings.ini", ReadShared(Path.Combine(L.DataDir, "settings.ini")));
+                    AddText(za, "stats.ini", ReadShared(Path.Combine(L.DataDir, StatsSync.JournalFile)));
+                    AddText(za, "restore.ini", ReadShared(Path.Combine(L.DataDir, Restore.JournalName)));
                     if (r != null)
                     {
                         AddText(za, "Player.log", ReadShared(PlayerLogPath(L, r, "Player.log")));
                         AddText(za, "Player-prev.log", ReadShared(PlayerLogPath(L, r, "Player-prev.log")));
+                        // Unity's crash folder: every text file; the memory dump is left out (it can't be cleaned of personal data)
                         string crash;
-                        if (r.Extra.TryGetValue("crash", out crash)) AddText(za, "crash-Player.log", ReadShared(Path.Combine(crash, "Player.log")));
-                        List<string> slice = LogSlice(ReadShared(Log.FilePath), r.Started, r.Ended > r.Started ? r.Ended : DateTime.Now);
+                        if (r.Extra.TryGetValue("crash", out crash) && Directory.Exists(crash))
+                            foreach (string f in Directory.GetFiles(crash))
+                                if (!f.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase) && new FileInfo(f).Length < 32L << 20)
+                                    AddText(za, "вылет/" + Path.GetFileName(f), ReadShared(f));
+                        List<string> slice = LogSlice(ReadShared(Path.Combine(L.DataDir, "log.txt")), r.Started, r.Ended > r.Started ? r.Ended : DateTime.Now);
                         AddText(za, "лаунчер-log.txt", string.Join("\r\n", slice.ToArray()));
                         AddText(za, "last-session.ini", ReadShared(Path.Combine(L.DataDir, SessionRecord.FileName)));
                         SaveSlot s = r.Version != null && r.Slot != null ? Slots.Find(L, r.Version, r.Slot) : null;

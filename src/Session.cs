@@ -318,6 +318,7 @@ namespace PhasmoLauncher
                 {
                     rec.Fit = SaveFit.BeforeLaunch(L, slot, Catalog.Find(version), workDir);
                     rec.SlotName = slot.Name;
+                    if (bf != null) rec.Extra["before"] = SlotProgress(slot, bf.Gen);   // for the error report: what the game got
                     rec.Save();
                 }
                 swap.SwapIn(version, slotId);
@@ -387,6 +388,9 @@ namespace PhasmoLauncher
             try
             {
                 SaveSlot s = Slots.Find(L, version, slotId);
+                string gen;
+                if (s != null && rec.Extra.TryGetValue("gen", out gen))
+                    try { rec.Extra["after"] = SlotProgress(s, (SaveGen)Enum.Parse(typeof(SaveGen), gen)); } catch (ArgumentException) { }
                 string log = s == null ? null : Path.Combine(s.GameDir, "Player.log");
                 GameLogResult g = log != null && File.Exists(log) ? GameLog.Analyze(File.ReadAllText(log)) : null;
                 if (g != null)
@@ -401,6 +405,21 @@ namespace PhasmoLauncher
                 if (problem != null) { rec.Extra["problem"] = problem; Log.Write("После игры: " + problem); }
             }
             catch (Exception ex) { Log.Write("Лог игры не прочитан: " + ex.Message); }
+        }
+
+        /// <summary>Level, prestige and money of a version's save as the launcher reads them; a few words if it can't.</summary>
+        static string SlotProgress(SaveSlot s, SaveGen g)
+        {
+            try
+            {
+                string file = SaveAdapter.FileOf(g);
+                if (file == null) return null;
+                string p = Path.Combine(s.GameDir, file);
+                if (!File.Exists(p)) return "файла сейва нет";
+                SaveProgress pr = SaveAdapter.Progress(g, SaveAdapter.Decode(g, File.ReadAllBytes(p)));
+                return pr == null ? "не читается" : pr.Short();
+            }
+            catch (Exception ex) { return "не читается: " + ex.Message; }
         }
 
         static Process StartGame(string exe, string args, string workDir)
