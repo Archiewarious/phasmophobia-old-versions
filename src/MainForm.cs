@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -900,19 +900,17 @@ namespace PhasmoLauncher
         bool StatsSyncWanted { get { return settings.Get("settings", "statsSync", "0") == "1"; } }
         bool SettingsFromMainWanted { get { return settings.Get("settings", "settingsFromMain", "1") != "0"; } }
 
-        void ToggleSettingsFromMain()
+        /// <summary>A settings checkbox: saved at once.</summary>
+        void Flip(string key, bool now)
         {
-            settings.Set("settings", "settingsFromMain", SettingsFromMainWanted ? "0" : "1");
+            settings.Set("settings", key, now ? "0" : "1");
             SaveSettings();
             Invalidate();
         }
 
-        void ToggleStatsSync()
-        {
-            settings.Set("settings", "statsSync", StatsSyncWanted ? "0" : "1");
-            SaveSettings();
-            Invalidate();
-        }
+        void ToggleSettingsFromMain() { Flip("settingsFromMain", SettingsFromMainWanted); }
+
+        void ToggleStatsSync() { Flip("statsSync", StatsSyncWanted); }
 
         bool IsFav(GameVersion v) { return v != null && favorites.Contains(v.Name); }
 
@@ -925,12 +923,7 @@ namespace PhasmoLauncher
             Invalidate();
         }
 
-        void ToggleCloudBack()
-        {
-            settings.Set("settings", "cloudBack", CloudBackWanted ? "0" : "1");
-            SaveSettings();
-            Invalidate();
-        }
+        void ToggleCloudBack() { Flip("cloudBack", CloudBackWanted); }
 
         void StartCloudWatch()
         {
@@ -1294,12 +1287,13 @@ namespace PhasmoLauncher
             if (ended != null && ended == selName)
             {
                 doneVersion = ended;
+                doneRecord = EndedRecord();   // read once: the line above the card is painted on every hover
                 SaveSlot ds = endedSlot != null ? SlotById(ended, endedSlot) : CurrentSlot(ended);
                 bool kept = false;
                 if (ds != null && ds.IsMine)
                 {
                     // the game went into a new «Мой сейв + прогресс»
-                    SessionRecord r = EndedRecord();
+                    SessionRecord r = doneRecord;
                     string kid;
                     if (r != null && r.Extra.TryGetValue("kept", out kid) && SlotById(ended, kid) != null) { ds = SlotById(ended, kid); kept = true; }
                 }

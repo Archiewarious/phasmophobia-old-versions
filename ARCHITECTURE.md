@@ -1,4 +1,4 @@
-﻿# Phasmophobia Old Versions Launcher: architecture
+# Phasmophobia Old Versions Launcher: architecture
 
 How the launcher works inside: where it keeps data, how it swaps saves, what happens after a crash or power loss, and how it deals with Steam. For using the launcher, see [README.md](README.md).
 

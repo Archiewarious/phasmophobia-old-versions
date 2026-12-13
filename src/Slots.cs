@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -512,16 +512,10 @@ namespace PhasmoLauncher
         /// <summary>
         /// Builds a save in saves\&lt;version&gt;\.new-&lt;id&gt; and moves it into place with one rename.
         /// No locking here: callers are Create* (under Exclusive) and recovery (under the session lock).
+        /// prepare gets the new save's game folder before the final rename (fills or fits the save file).
         /// </summary>
         internal static SaveSlot Build(SaveLayout L, string version, string name, string from, string source,
-                                       string gameFrom, RegData settings, bool select)
-        {
-            return Build(L, version, name, from, source, gameFrom, settings, select, null);
-        }
-
-        /// <summary>prepare gets the new save's game folder before the final rename (fills or fits the save file).</summary>
-        internal static SaveSlot Build(SaveLayout L, string version, string name, string from, string source,
-                                       string gameFrom, RegData settings, bool select, Action<string> prepare)
+                                       string gameFrom, RegData settings, bool select, Action<string> prepare = null)
         {
             CheckVersion(version);
             string vdir = L.VersionDir(version);
@@ -594,19 +588,10 @@ namespace PhasmoLauncher
         /// A save of one of the kinds: «Мой сейв» (one per version) or a template «666», «0 (бомж)», «Свой» (numbers), in the version's own format.
         /// «Мой сейв» and the D and E templates start from a copy of the main save (files; settings for «Мой сейв»), read-only;
         /// B and C templates from nothing. The file is filled and fitted while the folder is still .new-&lt;id&gt;: the save appears ready or not at all.
+        /// numbers: for «Свой». name: the user's name for a template save; null or blank: the kind's title. «Мой сейв» keeps its own.
         /// </summary>
-        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select)
-        {
-            return CreateKind(L, v, kind, buildDir, select, null);
-        }
-
-        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select, SaveProgress numbers)
-        {
-            return CreateKind(L, v, kind, buildDir, select, numbers, null);
-        }
-
-        /// <summary>name: the user's name for a template save; null or blank: the kind's title. «Мой сейв» keeps its own.</summary>
-        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select, SaveProgress numbers, string name)
+        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select,
+                                          SaveProgress numbers = null, string name = null)
         {
             return Exclusive(L, delegate
             {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -16,12 +16,12 @@ namespace PhasmoLauncher
         readonly Dictionary<string, KeyValuePair<string, SaveProgress>> progressCache = new Dictionary<string, KeyValuePair<string, SaveProgress>>(StringComparer.OrdinalIgnoreCase);
         SaveProgress previewProgress;  // preview mode: numbers for the save row
         SessionRecord previewRecord;   // preview mode: last-session.ini
+        SessionRecord doneRecord;      // the session that just ended (SessionEnded), for the line above the card
         OldProgress previewOld;
 
         // first-run choice
-        List<string> choiceKinds = new List<string>();
+        static readonly string[] ChoiceKinds = { "main", "empty" };   // only for an unknown save format
         string choicePick;
-        SaveGen choiceGen;
 
         // «Создать сохранение»
         GameVersion editVersion;
@@ -134,25 +134,19 @@ namespace PhasmoLauncher
         bool MineOk(GameVersion v)
         {
             SaveGen g = GenOf(v);
-            if (readOnly) return g != SaveGen.Unknown && (g == SaveGen.E || previewOld != null);
             if (g == SaveGen.Unknown) return false;
-            return g == SaveGen.E ? File.Exists(MainSave.FilePath(layout)) : MainOld() != null;
+            return g == SaveGen.E ? readOnly || File.Exists(MainSave.FilePath(layout)) : MainOld() != null;   // MainOld is previewOld in preview
         }
 
         /// <summary>First run of a version: «Мой сейв» if it can be built, otherwise «0 (бомж)»; asks only if the format is unknown.</summary>
         void FirstRun(GameVersion v)
         {
-            BuildFacts f = FactsFor(v);
-            choiceGen = f == null ? SaveGen.Unknown : f.Gen;
-            if (choiceGen != SaveGen.Unknown)
+            if (GenOf(v) != SaveGen.Unknown)
             {
                 CreateAndLaunch(v, SaveKinds.First(MineOk(v)));
                 return;
             }
             // the format could not be read: as in 0.1, an empty save or a copy of the main one
-            choiceKinds.Clear();
-            choiceKinds.Add("main");
-            choiceKinds.Add("empty");
             choicePick = "main";
             pending = v;
             modal = Over.SaveChoice;
@@ -190,18 +184,25 @@ namespace PhasmoLauncher
             if (v != null && kind != null) CreateAndLaunch(v, kind);
         }
 
-        static string ChoiceTitle(string kind)
+        /// <summary>A 64 px option card with a radio dot, a title and a line under it.</summary>
+        void RadioCard(Canvas c, RectangleF o, string id, bool on, string title, string text, Action pick)
         {
-            if (kind == "main") return "Копия вашего";
-            if (kind == "empty") return "Пустой сейв";
-            return SaveKinds.Title(kind);
+            bool hover = Hover(id);
+            c.Box(o, on ? Th.OkBg : Th.Card, on ? Th.Accent : hover ? Th.Line2 : Th.CardLine, 12);
+            float cx = o.X + 18 + 9, cy = o.Y + o.Height / 2;
+            if (on) { c.Circle(cx, cy, 9, Th.Accent); c.Circle(cx, cy, 3.5f, Th.Bg); }
+            else c.Ring(cx, cy, 9, hover ? Th.Text3 : Th.Future, 1.5f);
+            float tx = cx + 9 + 14, tw = o.Width - (tx - o.X) - 16;
+            c.Fit(title, Th.F(Face.Body, 16, 700), Th.Text, tx, o.Y + 21, tw);
+            c.Fit(text, Th.F(Face.Body, 14, 400), Th.Text2, tx, o.Y + 43, tw);
+            AddHot(o, id, delegate { pick(); });
         }
 
-        string ChoiceText(string kind)
+        static string ChoiceTitle(string kind) { return kind == "main" ? "Копия вашего" : "Пустой сейв"; }
+
+        static string ChoiceText(string kind)
         {
-            if (kind == "main") return "Ваш прогресс в копии. Оригинал не меняется и вернётся после игры.";
-            if (kind == "empty") return "Начнёте с нуля, как в первый раз.";
-            return SaveKinds.Describe(kind, choiceGen, MainOld(), MainProgress());
+            return kind == "main" ? "Ваш прогресс в копии. Оригинал не меняется и вернётся после игры." : "Начнёте с нуля, как в первый раз.";
         }
 
         void PaintSaveChoice(Canvas c, float w, float h)
@@ -209,14 +210,14 @@ namespace PhasmoLauncher
             GameVersion v = pending;
             if (v == null) return;
             float dw = Math.Min(640, w - 40), iw = dw - 64;
-            Font tf = Th.F(Face.Body, 16, 700), of = Th.F(Face.Body, 14, 400), ff = Th.F(Face.Body, 13, 400);
+            Font ff = Th.F(Face.Body, 13, 400);
             const float RowH = 64, Gap = 10;
             string foot = "Получится сейв версии " + v.Name + ". Потом любой вариант можно добавить ещё одним сейвом: «Сменить» над «Играть». " +
                           "Основной сейв не меняется.";
             float playW = BtnW(c, "Играть", 48, Ico.Play), cancelW = BtnW(c, "Отмена", 48, Ico.None);
             float fw = iw - playW - cancelW - 12 - 16;
             float fh = Math.Max(48, c.ParaH(foot, ff, fw, 19.5f));
-            float listH = choiceKinds.Count * RowH + (choiceKinds.Count - 1) * Gap;
+            float listH = ChoiceKinds.Length * RowH + (ChoiceKinds.Length - 1) * Gap;
             float dh = 32 + 16 + 18 + 36 + 18 + listH + 18 + fh + 32;
             RectangleF d = Dialog(c, w, h, dh, dw);
             float x = d.X + 32, y = d.Y + 32;
@@ -224,19 +225,11 @@ namespace PhasmoLauncher
             y += 16 + 18;
             c.Text("С ЧЕГО НАЧАТЬ?", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18);
             y += 36 + 18;
-            foreach (string kind in choiceKinds)
+            foreach (string kind in ChoiceKinds)
             {
-                RectangleF o = new RectangleF(x, y, iw, RowH);
-                string id = "choice:" + kind, k2 = kind;
-                bool on = kind == choicePick, hover = Hover(id);
-                c.Box(o, on ? Th.OkBg : Th.Card, on ? Th.Accent : hover ? Th.Line2 : Th.CardLine, 12);
-                float cx = x + 18 + 9, cy = y + RowH / 2;
-                if (on) { c.Circle(cx, cy, 9, Th.Accent); c.Circle(cx, cy, 3.5f, Th.Bg); }
-                else c.Ring(cx, cy, 9, hover ? Th.Text3 : Th.Future, 1.5f);
-                float tx = cx + 9 + 14;
-                c.Fit(ChoiceTitle(kind), tf, Th.Text, tx, y + 21, iw - (tx - x) - 16);
-                c.Fit(ChoiceText(kind), of, Th.Text2, tx, y + 43, iw - (tx - x) - 16);
-                AddHot(o, id, delegate { choicePick = k2; Invalidate(); });
+                string k2 = kind;
+                RadioCard(c, new RectangleF(x, y, iw, RowH), "choice:" + kind, kind == choicePick, ChoiceTitle(kind), ChoiceText(kind),
+                          delegate { choicePick = k2; Invalidate(); });
                 y += RowH + Gap;
             }
             y += 18 - Gap;
@@ -279,7 +272,6 @@ namespace PhasmoLauncher
             if (!readOnly && BuildFor(v) == null) { slotsError = "Версия не скачана: сейв собирается по её файлам."; Invalidate(); return; }
             editVersion = v;
             editSlot = SaveKinds.Standard;
-            editError = null;
             EnsureEditBoxes();
             nameAuto = true;
             CreateFromMine();
@@ -458,7 +450,7 @@ namespace PhasmoLauncher
             SaveEdit.Limits(v, g, out maxL, out maxP);
             bool custom = editSlot == SaveKinds.Custom, hasP = g == SaveGen.E;
             CultureInfo ru = CultureInfo.GetCultureInfo("ru-RU");
-            Font tf = Th.F(Face.Body, 16, 700), of = Th.F(Face.Body, 14, 400), lf = Th.F(Face.Body, 15, 600), hf = Th.F(Face.Body, 13, 400);
+            Font lf = Th.F(Face.Body, 15, 600), hf = Th.F(Face.Body, 13, 400);
             const float RowH = 64, Gap = 10;
             string note = "Новый сейв появится в списке и будет копить прогресс. Остальные сейвы и основной не меняются.";
             float dw = Math.Min(640, w - 40), iw = dw - 64;
@@ -475,17 +467,9 @@ namespace PhasmoLauncher
             y += 36 + 22;
             foreach (string kind in SaveKinds.Templates)
             {
-                RectangleF o = new RectangleF(x, y, iw, RowH);
-                string id = "create:" + kind, k2 = kind;
-                bool on = kind == editSlot, hover = Hover(id);
-                c.Box(o, on ? Th.OkBg : Th.Card, on ? Th.Accent : hover ? Th.Line2 : Th.CardLine, 12);
-                float cx = x + 18 + 9, cy = y + RowH / 2;
-                if (on) { c.Circle(cx, cy, 9, Th.Accent); c.Circle(cx, cy, 3.5f, Th.Bg); }
-                else c.Ring(cx, cy, 9, hover ? Th.Text3 : Th.Future, 1.5f);
-                float tx = cx + 9 + 14;
-                c.Fit(SaveKinds.Title(kind), tf, Th.Text, tx, y + 21, iw - (tx - x) - 16);
-                c.Fit(SaveKinds.Describe(kind, g, null, null), of, Th.Text2, tx, y + 43, iw - (tx - x) - 16);
-                AddHot(o, id, delegate { editSlot = k2; editError = null; AutoName(); Invalidate(); });
+                string k2 = kind;
+                RadioCard(c, new RectangleF(x, y, iw, RowH), "create:" + kind, kind == editSlot, SaveKinds.Title(kind), SaveKinds.Describe(kind, g, null, null),
+                          delegate { editSlot = k2; editError = null; AutoName(); Invalidate(); });
                 y += RowH + Gap;
             }
             y -= Gap;
@@ -549,7 +533,7 @@ namespace PhasmoLauncher
                      : ds.IsMine ? "Игра закрыта, сейв не изменился, копии нет."
                      : doneKept ? "Игра закрыта, прогресс записан в новый сейв «" + ds.Name + "», он выбран. Основной сейв не тронут."
                      : "Игра закрыта, прогресс записан в «" + ds.Name + "».";
-            SessionRecord r = readOnly ? previewRecord : EndedRecord();
+            SessionRecord r = readOnly ? previewRecord : doneRecord;
             if (r != null && r.Version == v.Name)
             {
                 string problem;

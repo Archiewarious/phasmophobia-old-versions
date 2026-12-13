@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -106,7 +106,6 @@ namespace PhasmoLauncher
             switch (kind)
             {
                 case Mine:
-                case Progress:
                     if (g == SaveGen.E && main != null) return main.Short() + " · из основного перед каждым запуском";
                     if (old == null) return "";
                     return "ур. " + old.LevelFor(g).ToString("#,0", ru) + " · " + old.Money.ToString("#,0", ru) + " $ · мои предметы";
@@ -129,7 +128,7 @@ namespace PhasmoLauncher
             string file = SaveAdapter.FileOf(g);
             if (file == null) throw new InvalidOperationException("Не удалось определить формат сейва этой версии.");
             string path = Path.Combine(gameDir, file);
-            if (kind == Mine || kind == Progress)
+            if (kind == Mine)
             {
                 if (g == SaveGen.E) return;                              // the copy itself; Fit cuts what the version doesn't know
                 if (old == null) throw new InvalidOperationException("В основном сейве нет прогресса до престижей.");

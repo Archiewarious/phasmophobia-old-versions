@@ -1,4 +1,4 @@
-﻿# Phasmophobia Old Versions Launcher: download and play old versions of Phasmophobia
+# Phasmophobia Old Versions Launcher: download and play old versions of Phasmophobia
 
 **English** | [Русский](README.ru.md)
 

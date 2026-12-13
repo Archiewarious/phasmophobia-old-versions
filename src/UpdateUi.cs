@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -153,10 +153,8 @@ namespace PhasmoLauncher
 
         void ToggleDedup()
         {
-            settings.Set("settings", "dedup", DedupWanted ? "0" : "1");
-            SaveSettings();
+            Flip("dedup", DedupWanted);
             if (DedupWanted) StartDedup();
-            Invalidate();
         }
 
         /// <summary>After a scan: identical files of the launcher's builds become hard links, in the background (6з).</summary>

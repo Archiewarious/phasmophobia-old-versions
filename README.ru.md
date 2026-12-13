@@ -1,4 +1,4 @@
-﻿# Phasmophobia Old Versions Launcher: как скачать и запустить старую версию Phasmophobia (Фазмофобия)
+# Phasmophobia Old Versions Launcher: как скачать и запустить старую версию Phasmophobia (Фазмофобия)
 
 [English](README.md) | **Русский**
 
