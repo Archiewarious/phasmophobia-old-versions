@@ -421,10 +421,15 @@ static partial class Tests
         string bd = FitBuildD();
         BuildFacts fd = SaveAdapter.Detect(bd);
         GameVersion v08 = Catalog.Find("0.8.1.7");
-        string gd = FitDir("d08", Es3Sample(E("Level", "int", "87"), E("Prestige", "int", "3"), E("PlayersMoney", "int", "5")));
+        string gd = FitDir("d08", Es3Sample(E("Level", "int", "87"), E("Prestige", "int", "3"), E("PlayersMoney", "int", "5"), E("Experience", "int", "12338")));
         said = SaveFit.Fit(gd, v08, bd, fd, null);
         Check(ReadEs3(gd).GetInt("Prestige") == 0 && ReadEs3(gd).GetInt("Level") == 87, "D: престиж 3 → 0, уровень тот же");
-        Check(said.Count == 1 && said[0] == "Престиж 3 → 0: в 0.8.1.7 престижей ещё нет", "D: сообщение");
+        // 13.12: Experience 12 338 from the main save became +123 levels in 0.8.1.7 after a game
+        Check(ReadEs3(gd).GetInt("Experience") == 38, "D: опыт 12 338 → 38 (остаток внутри уровня), уровень не тронут");
+        Check(said.Count == 2 && said[0] == "Престиж 3 → 0: в 0.8.1.7 престижей ещё нет"
+              && said[1] == "Опыт внутри уровня 12338 → 38: иначе 0.8.1.7 добавила бы уровни", "D: сообщения: " + string.Join(" | ", said.ToArray()));
+        string gd2 = FitDir("d08b", Es3Sample(E("Level", "int", "87"), E("Experience", "int", "42")));
+        Check(SaveFit.Fit(gd2, v08, bd, fd, null).Count == 0 && ReadEs3(gd2).GetInt("Experience") == 42, "D: опыт 0–99 не трогается");
         Check(SaveFit.Plural(21, "карта", "карты", "карт") == "21 карта" && SaveFit.Plural(12, "карта", "карты", "карт") == "12 карт", "склонение");
     }
 
@@ -439,6 +444,7 @@ static partial class Tests
         Check(p.Name == "Мой сейв" && p.IsMine, "«Мой сейв»: имя и from");
         Es3Text tp = ReadEs3(p.GameDir);
         Check(tp.GetInt("Level") == 87 && tp.GetInt("Prestige") == 0 && tp.GetInt("PlayersMoney") == 11562081, "D: уровень 87 из основного, престиж 0, деньги");
+        Check(tp.GetInt("Experience") == 38 && new Es3Text(MainSave.Text(l)).GetInt("Experience") == 12338, "D «Мой сейв»: опыт 38, в основном 12 338 как был");
         Check(p.HasSettings, "настройки из основного ключа");
         Check(Slots.CreateKind(l, v08, SaveKinds.Mine, bd, false).Id == p.Id && Slots.List(l, v08.Name).Count == 1, "«Мой сейв» один на версию");
         bool refused = false;

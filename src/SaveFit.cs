@@ -282,6 +282,19 @@ namespace PhasmoLauncher
                 said.Add(maxP == 0 ? "Престиж " + p.Value.ToString(inv) + " → 0: в " + v.Name + " престижей ещё нет"
                                    : "Престиж " + p.Value.ToString(inv) + " → " + maxP.ToString(inv) + ": больше эта версия не знает");
             }
+            if (f.Gen == SaveGen.D)
+            {
+                // 0.7–0.8: Experience is the progress inside the level, 100 per level. A copy of the main save keeps
+                // the current version's value there (12 338 on 13.12.2026), and after a game 0.8.1.7 turned it into
+                // +123 levels (22 222 → 22 345). The remainder is what the level-up itself would leave: the level stays as it was.
+                long? ex = t.GetInt("Experience");
+                if (ex.HasValue && (ex.Value < 0 || ex.Value > 99))
+                {
+                    long rest = ex.Value < 0 ? 0 : ex.Value % 100;
+                    t.SetInt("Experience", rest, false);
+                    said.Add("Опыт внутри уровня " + ex.Value.ToString(inv) + " → " + rest.ToString(inv) + ": иначе " + v.Name + " добавила бы уровни");
+                }
+            }
             if (f.Gen == SaveGen.E)
             {
                 long np = t.GetInt("Prestige") ?? 0;
