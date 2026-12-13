@@ -184,7 +184,7 @@ Run by the session or the Steam shim, holding the `PhasmoLauncher.Session` mutex
 
 The main save folder and the version's `game` folder move by rename, which is instant. Only the main settings key (into `[parked]`, ~230 values, verified) and the values from `registry.txt` (into the live key) are copied. Save files are never copied, neither at the start nor at the end.
 
-On the very first run of a version the user chooses between an empty save and a copy of the main one. That is the "New empty" or "Copy of main" operation (section 5.6) named «Сейв 1» and selected, followed by a normal session.
+On the very first run of a version whose save format is unknown, the user chooses between an empty save and a copy of the main one. That is the "New empty" or "Copy of main" operation (section 5.6) named «Сейв 1» and selected, followed by a normal session. A known format starts at once (section 16.2).
 
 ### 5.4 Restoring
 
@@ -415,8 +415,8 @@ The window is a shell over the core: saves, sessions, downloads and the cloud wo
    - ② `Running`: a progress bar, "X of Y GB · speed · ≈ time left"; the window can be closed, and the only way to stop is closing Steam. `Denied`/`Interrupted` show here too, with "Remove partial download" and "Close";
    - ③ `Completed`: the version path, Play and, under it, the cloud-back checkbox (section 8).
 4. Play: the right side of the library for a downloaded version:
-   - before a version's first run: "Which save to start from?": Empty / Copy of yours / Cancel;
-   - the save row above Play («Сейв: <name> · играли <when>») with a «Сменить или сохранить» button that opens the "Saves of this version" dialog (section 5.6);
+   - before a version's first run with an unknown save format: "Which save to start from?": Empty / Copy of yours / Cancel;
+   - the save row above Play («Сейв: <name> · играли <when>») with a «Сменить» button that opens the "Saves of this version" dialog (section 5.6), and in it «Создать сохранение» (section 16.2);
    - during a session: a blinking "Playing" dot and three steps (save set aside ✓, game ●, back after exit ○);
    - under Play, the cloud-back checkbox with a caption (section 8); above the version number, "Open folder" and "Delete version" links (section 6);
    - after a session: "Your save is in place", which save the progress went to, "Save a copy of this save", and "Play again" with the same checkbox, until another version is selected. If the checkbox was on, a cloud-back panel: in progress / turned on, with the conflict hint / not turned on and why;
@@ -455,7 +455,7 @@ What is covered:
 11. **Cloud restore race.** While the cloud-back mutex is held, the shim and the session refuse to start an old version.
 12. **Sources and exe.** Every P/Invoke in the built exe is read by reflection: neither the method name nor the `DllImport` `EntryPoint` contains `RenameKey`. The exe bytes contain no "RenameKey" (ASCII or UTF-16), no `GetProcAddress`, `LoadLibrary` or `GetDelegateForFunctionPointer`. In the sources "RenameKey" appears only in comments.
 13. **Screenshots** of every screen, for visual review.
-14. **Save formats (0.2).** ES3 and `saveData.txt` encrypt and decrypt byte for byte (a real save is read from `--save-source`, never copied into the repository); point edits keep the rest of the text; a repeated key is refused. The generation is found from build strings on synthetic builds and, read-only, on the downloaded ones (0.8.1.7: D, 36 of 38 counters, exactly six unknown ghosts). Fit, the three kinds of a new save (with an interruption before the final rename), «Мой прогресс» of 0.9+ taken again before a launch, «Изменить» with its limits, the statistics transfer with interruptions at the journal and after the write and a foreign change, settings from the current version, the game log and the error report (no personal data, at most 3500 characters), returning a backup with interruptions, updates without network, online status and hard links.
+14. **Save formats (0.2).** ES3 and `saveData.txt` encrypt and decrypt byte for byte (a real save is read from `--save-source`, never copied into the repository); point edits keep the rest of the text; a repeated key is refused. The generation is found from build strings on synthetic builds and, read-only, on the downloaded ones (0.8.1.7: D, 36 of 38 counters, exactly six unknown ghosts). Fit, «Мой сейв» and the templates «666», «0 (бомж)», «Свой» for B–E (with an interruption before the final rename), «Мой сейв» built again before a launch, the game's result kept in «Мой сейв + прогресс» (also after a broken session), the limits of «Свой», the statistics transfer with interruptions at the journal and after the write and a foreign change, settings from the current version, the game log and the error report (no personal data, at most 3500 characters), returning a backup with interruptions, updates without network, online status and hard links.
 
 The tests need the version table and a save backup. By default they are looked up one folder above the repository; the paths can be passed as `--table` and `--save-source`.
 
@@ -504,9 +504,14 @@ The game changed its save four times. A version reads only its own generation; t
 
 ### 16.2 New saves and Fit
 
-- **First run.** 0.9+ gets «Мой прогресс» at once: an empty save there is replaced from the game's own cloud backup. Older versions ask: «Мой прогресс» (only if the main save still has pre-prestige `Level`/`myTotalExp`), «Стандартный 666» (level 666, 666 666 $, 666 of every item the version knows), «Новая игра (бомж)» (B and C: an empty folder). In D both «666» and «бомж» are a copy of the main save with only the progress set (level, experience, money, prestige, items): 0.8.1.7 takes its own cloud backup instead of an empty folder, and instead of a file of a few keys it fails to load (checked 12.12). The file is filled while the save is still `.new-<id>`: it appears ready or not at all.
+- **Kinds of saves (owner's decision, 13.12).** The list of a version's saves, top to bottom:
+  - **«Мой сейв»** (`from=mine`, one per version): built from the **fresh** main save before every launch (0.9+: the main `SaveFile.txt` and the game's `.bac`; B–D: the file of the version's format from the main folder, or none, plus the pre-prestige `Level`/`myTotalExp`, money and items), then Fit. It keeps nothing of its own and can't be deleted, renamed or copied by hand. It exists only if it can be built: 0.9+ needs a main save, older versions its pre-prestige progress. It appears when the version's saves dialog is opened or on the first run.
+  - **«Мой сейв + прогресс»** (`from=mineplus`, «… (2)», …): what a game on «Мой сейв» left. Before the launch `slot.ini` of «Мой сейв» gets `[mine] pending=1` and the SHA-256 of the save file; after the save returns, under the same session lock, a changed file means the whole save (game folder and settings) is copied into a new «Мой сейв + прогресс», which becomes the selected one, then `pending` is cleared. An unchanged file makes no copy. If the session breaks in between, the window's start (`KeepAllMine`) or the next launch on «Мой сейв» makes the copy before anything is rebuilt. An earlier «+ прогресс» is never overwritten.
+  - **Templates** of «Создать сохранение»: «666 (не бомж)» (level 666, 666 666 $, 666 of every item), «0 (бомж)» (level 1, 0 $, no items), «Свой» (level, prestige for 0.9+, money within the version's limits; items of the main save). In D and E a template is a copy of the main save with only the progress set (level, experience 0, money, prestige and `PrestigeIndex`, items): 0.8.1.7 takes its own cloud backup instead of an empty folder or a file of a few keys (checked 12.12), and 0.9+ replaces an empty save from the cloud. B and C: «0 (бомж)» is an empty folder, the others a file written from nothing. The file is filled while the save is still `.new-<id>`: it appears ready or not at all.
+  - Older saves («Сейв 1», «Мой прогресс», «Стандартный 666» of 0.2 before 13.12, copies) are ordinary saves that keep their progress.
+- **First run.** «Мой сейв» if it can be built, otherwise «0 (бомж)»; no question. An unknown save format still asks (empty or a copy of the main save).
+- **There is no «Изменить»:** the numbers of an existing save are never rewritten. «Свой» makes a new save instead.
 - **Fit**, right before every launch: prestige above what the version knows is cut (0 before 0.9, 20 before 0.17), `PrestigeIndex` ≤ `Prestige`, the level of 0.9.x ≤ 999 (experience 0); ghosts the build doesn't know and maps that didn't exist yet are removed from the statistics dictionaries. What changed goes to the log and to the line above the card.
-- **«Мой прогресс» of 0.9+** takes the main `SaveFile.txt` (and the game's `.bac`) again before every launch, then Fit. «Изменить» never changes a save itself, this one included: the numbers go into a new copy «Копия «X»», which becomes the selected save; the same numbers change nothing.
 
 ### 16.3 Settings from the current version
 

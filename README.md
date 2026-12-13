@@ -60,7 +60,7 @@ Saves of old versions are in `AppData\LocalLow\PhasmoLauncher\saves\<version>\`,
 
 What changes inside save files:
 
-- **Old version's save.** Right before every launch, prestige, levels, ghosts and maps the version doesn't know are cut, otherwise the game would throw the save away. «Изменить» (Edit) sets level and money by hand in a new copy of the save; the original stays as it was.
+- **Old version's save.** Right before every launch, prestige, levels, ghosts and maps the version doesn't know are cut, otherwise the game would throw the save away. «Мой сейв» (My save) is built from your current save before every launch and never changes; a game on it is kept in a new «Мой сейв + прогресс». «Создать сохранение» (Create save) adds a save from a template: 666, 0 (from scratch) or your own level and money. Every save but «Мой сейв» keeps its progress.
 - **Main save.** Only one thing is written into it: statistics counters grown in an old version are added to it after the game (a zip backup first). Level, money and items never go back. Off by default; turned on in Settings: «Переносить статистику в актуальную версию».
 - **Returning a backup.** Settings → «Резервные копии» (Backups) shows each copy with its level and money and puts it back with one button. The save it replaces goes to `AppData\LocalLow\PhasmoLauncher\replaced`.
 

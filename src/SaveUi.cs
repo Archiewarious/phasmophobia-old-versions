@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace PhasmoLauncher
 {
-    /// <summary>Window parts for save formats: first-run choice, the save row numbers, «Изменить».</summary>
+    /// <summary>Window parts for save formats: first run, the save row numbers, «Создать сохранение».</summary>
     public partial class MainForm
     {
         // what each downloaded build knows (Detect, background, cached in build.ini)
@@ -23,9 +23,9 @@ namespace PhasmoLauncher
         string choicePick;
         SaveGen choiceGen;
 
-        // «Изменить»
+        // «Создать сохранение»
         GameVersion editVersion;
-        string editSlot;
+        string editSlot;               // kind picked: SaveKinds.Standard / NewGame / Custom
         string editError;
         readonly TextBox[] editBox = new TextBox[3];
         readonly RectangleF[] editRect = new RectangleF[3];
@@ -101,18 +101,11 @@ namespace PhasmoLauncher
         {
             if (v == null || s == null) return "";
             SaveGen g = GenOf(v);
-            if (s.From == SaveKinds.Progress && g == SaveGen.E && !readOnly)
+            if (s.IsMine)
             {
-                // rebuilt from the main save before every launch: show what it will be
-                SaveProgress m = MainProgress();
-                if (m == null) return "";
-                long maxP = Catalog.MaxPrestige(v, g), maxL = Catalog.MaxLevel(v, g);
-                SaveProgress f = new SaveProgress();
-                f.Gen = g;
-                f.Level = Math.Min(m.Level, maxL);
-                f.Prestige = Math.Min(m.Prestige, maxP);
-                f.Money = m.Money;
-                return f.Short();
+                // built from the main save before every launch: show what it will be
+                SaveProgress m = FittedMain(v, g);
+                return m == null ? "" : m.Short();
             }
             SaveProgress p = ProgressIn(s.GameDir, g);
             return p == null ? "" : p.Short();
@@ -120,30 +113,30 @@ namespace PhasmoLauncher
 
         // ------------------------------------------------------------ first run
 
-        /// <summary>First run of a version: 0.9+ gets «Мой прогресс» at once, older versions ask with the suggested choice.</summary>
+        /// <summary>Whether «Мой сейв» of version v can be built from the main save now.</summary>
+        bool MineOk(GameVersion v)
+        {
+            SaveGen g = GenOf(v);
+            if (readOnly) return g != SaveGen.Unknown && (g == SaveGen.E || previewOld != null);
+            try { return SaveKinds.MineAvailable(g, MainSave.Text(layout)); }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>First run of a version: «Мой сейв» if it can be built, otherwise «0 (бомж)»; asks only if the format is unknown.</summary>
         void FirstRun(GameVersion v)
         {
             BuildFacts f = FactsFor(v);
             choiceGen = f == null ? SaveGen.Unknown : f.Gen;
-            if (choiceGen == SaveGen.E)
+            if (choiceGen != SaveGen.Unknown)
             {
-                CreateAndLaunch(v, SaveKinds.Progress);
+                CreateAndLaunch(v, SaveKinds.First(MineOk(v)));
                 return;
             }
+            // the format could not be read: as in 0.1, an empty save or a copy of the main one
             choiceKinds.Clear();
-            if (choiceGen == SaveGen.Unknown)
-            {
-                // the format could not be read: as in 0.1, an empty save or a copy of the main one
-                choiceKinds.Add("main");
-                choiceKinds.Add("empty");
-                choicePick = "main";
-            }
-            else
-            {
-                bool hasOld = MainOld() != null;
-                choiceKinds.AddRange(SaveKinds.Offered(choiceGen, hasOld));
-                choicePick = SaveKinds.Suggested(choiceGen, hasOld);
-            }
+            choiceKinds.Add("main");
+            choiceKinds.Add("empty");
+            choicePick = "main";
             pending = v;
             modal = Over.SaveChoice;
             PlaceSearch();
@@ -201,7 +194,7 @@ namespace PhasmoLauncher
             float dw = Math.Min(640, w - 40), iw = dw - 64;
             Font tf = Th.F(Face.Body, 16, 700), of = Th.F(Face.Body, 14, 400), ff = Th.F(Face.Body, 13, 400);
             const float RowH = 64, Gap = 10;
-            string foot = "Получится сейв версии " + v.Name + ". Потом любой вариант можно добавить ещё одним сейвом: «Сменить или сохранить» над «Играть». " +
+            string foot = "Получится сейв версии " + v.Name + ". Потом любой вариант можно добавить ещё одним сейвом: «Сменить» над «Играть». " +
                           "Основной сейв не меняется.";
             float playW = BtnW(c, "Играть", 48, Ico.Play), cancelW = BtnW(c, "Отмена", 48, Ico.None);
             float fw = iw - playW - cancelW - 12 - 16;
@@ -237,7 +230,7 @@ namespace PhasmoLauncher
 
         // ------------------------------------------------------------ «Новый сейв» in «Сейвы этой версии»
 
-        /// <summary>Buttons after «Новый сейв:»: the kinds this version offers. Returns the right edge.</summary>
+        /// <summary>«Создать сохранение» under the list (an unknown format: «Пустой» and «Копия вашего основного», as in 0.1). Returns the right edge.</summary>
         float NewSlotButtons(Canvas c, GameVersion v, float x, float y)
         {
             SaveGen g = GenOf(v);
@@ -246,45 +239,33 @@ namespace PhasmoLauncher
                 x = BtnLeft(c, "slots:new-empty", x, y, 40, "Пустой", Kind.Ghost, Ico.None, delegate { SlotNew(false); }) + 10;
                 return BtnLeft(c, "slots:new-main", x, y, 40, "Копия вашего основного", Kind.Ghost, Ico.None, delegate { SlotNew(true); });
             }
-            foreach (string kind in SaveKinds.Offered(g, MainOld() != null))
-            {
-                string k2 = kind;
-                x = BtnLeft(c, "slots:new-" + kind, x, y, 40, SaveKinds.Title(kind), Kind.Ghost, Ico.None, delegate { SlotNewKind(k2); }) + 10;
-            }
-            return x - 10;
+            return BtnLeft(c, "slots:create", x, y, 40, "Создать сохранение", Kind.Ghost, Ico.None, delegate { OpenCreate(v); });
         }
 
-        void SlotNewKind(string kind)
+        /// <summary>Opening «Сейвы этой версии»: «Мой сейв» appears once it can be built (the build is needed for its format).</summary>
+        void EnsureMine(GameVersion v)
         {
-            GameVersion v = slotsVersion;
+            if (readOnly || v == null || !MineOk(v)) return;
             BuildInfo b = BuildFor(v);
-            if (v == null) return;
-            if (b == null) { slotsError = "Версия не скачана: сейв этого вида собирается по её файлам."; Invalidate(); return; }
-            SlotOp(delegate
-            {
-                SaveSlot s = Slots.CreateKind(layout, v, kind, b.Dir, false);
-                slotsPick = s.Id;
-                slotsFirst = int.MaxValue;
-            });
+            if (b == null || Slots.FindMine(layout, v.Name) != null) return;
+            try { Slots.CreateKind(layout, v, SaveKinds.Mine, b.Dir, false); }
+            catch (Exception ex) { Log.Write("«Мой сейв» " + v.Name + ": " + ex.Message); }
+            ResetSlots();
         }
 
-        // ------------------------------------------------------------ «Изменить»
+        // ------------------------------------------------------------ «Создать сохранение»
 
-        void OpenEdit(GameVersion v, SaveSlot s)
+        void OpenCreate(GameVersion v)
         {
-            if (v == null || s == null) return;
-            if (!readOnly && (sessionVersion != null || Session.IsRunning())) { Ask.Info(this, "Сейчас идёт игра: сейв можно изменить после неё."); return; }
-            SaveGen g = GenOf(v);
-            if (g == SaveGen.Unknown && !readOnly) { Ask.Info(this, "Не удалось определить формат сейва этой версии."); return; }
+            if (v == null) return;
+            if (!readOnly && (sessionVersion != null || Session.IsRunning())) { Ask.Info(this, "Сейчас идёт игра: сейв можно создать после неё."); return; }
+            if (!readOnly && BuildFor(v) == null) { slotsError = "Версия не скачана: сейв собирается по её файлам."; Invalidate(); return; }
             editVersion = v;
-            editSlot = s.Id;
+            editSlot = SaveKinds.Standard;
             editError = null;
-            SaveProgress p = s.From == SaveKinds.Progress && g == SaveGen.E ? null : ProgressIn(s.GameDir, g);
-            if (p == null && s.From == SaveKinds.Progress && g == SaveGen.E) p = FittedMain(v, g);
             EnsureEditBoxes();
-            editBox[0].Text = p != null ? p.Level.ToString(CultureInfo.InvariantCulture) : "1";
-            editBox[1].Text = p != null && p.Prestige >= 0 ? p.Prestige.ToString(CultureInfo.InvariantCulture) : "0";
-            editBox[2].Text = p != null ? p.Money.ToString(CultureInfo.InvariantCulture) : "0";
+            CreateFromMine();
+            editError = null;
             modal = Over.Edit;
             PlaceSearch();
             Invalidate();
@@ -325,8 +306,8 @@ namespace PhasmoLauncher
                 t.KeyPress += delegate (object o, KeyPressEventArgs e) { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
                 t.KeyDown += delegate (object o, KeyEventArgs e)
                 {
-                    if (e.KeyCode == Keys.Enter) { EditSave(); e.Handled = e.SuppressKeyPress = true; }
-                    else if (e.KeyCode == Keys.Escape) { CloseModal(); e.Handled = e.SuppressKeyPress = true; }
+                    if (e.KeyCode == Keys.Enter) { CreateSave(); e.Handled = e.SuppressKeyPress = true; }
+                    else if (e.KeyCode == Keys.Escape) { CreateBack(); e.Handled = e.SuppressKeyPress = true; }
                 };
                 Controls.Add(t);
                 editBox[i] = t;
@@ -356,48 +337,69 @@ namespace PhasmoLauncher
             return long.TryParse((t.Text ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out v);
         }
 
-        void EditFromMain()
+        /// <summary>«Свой»: the fields get the numbers of «Мой сейв» (the main save within the version's limits).</summary>
+        void CreateFromMine()
         {
             GameVersion v = editVersion;
             if (v == null) return;
             SaveProgress p = FittedMain(v, GenOf(v));
-            if (p == null) { editError = "Основной сейв не прочитан."; Invalidate(); return; }
-            editBox[0].Text = p.Level.ToString(CultureInfo.InvariantCulture);
-            editBox[1].Text = Math.Max(0, p.Prestige).ToString(CultureInfo.InvariantCulture);
-            editBox[2].Text = p.Money.ToString(CultureInfo.InvariantCulture);
-            editError = null;
+            editBox[0].Text = p != null ? Math.Max(1, p.Level).ToString(CultureInfo.InvariantCulture) : "1";
+            editBox[1].Text = p != null ? Math.Max(0, p.Prestige).ToString(CultureInfo.InvariantCulture) : "0";
+            editBox[2].Text = p != null ? p.Money.ToString(CultureInfo.InvariantCulture) : "0";
+            if (p == null) editError = "Основной сейв не прочитан.";
             Invalidate();
         }
 
-        void EditSave()
+        /// <summary>Back to «Сейвы этой версии».</summary>
+        void CreateBack()
+        {
+            editVersion = null;
+            editError = null;
+            modal = slotsVersion != null ? Over.Saves : Over.None;
+            PlaceEditBoxes();
+            PlaceSearch();
+            Invalidate();
+        }
+
+        void CreateSave()
         {
             GameVersion v = editVersion;
             if (v == null || readOnly) return;
-            long level, prestige, money;
+            string kind = editSlot;
             SaveGen g = GenOf(v);
-            if (!Num(editBox[0], out level) || !Num(editBox[2], out money) || (g == SaveGen.E && !Num(editBox[1], out prestige)))
+            SaveProgress n = null;
+            if (kind == SaveKinds.Custom)
             {
-                editError = "Нужны целые числа.";
-                Invalidate();
-                return;
+                long level, prestige = 0, money;
+                if (!Num(editBox[0], out level) || !Num(editBox[2], out money) || (g == SaveGen.E && !Num(editBox[1], out prestige)))
+                {
+                    editError = "Нужны целые числа.";
+                    Invalidate();
+                    return;
+                }
+                editError = SaveEdit.Check(v, g, level, prestige, money);
+                if (editError != null) { Invalidate(); return; }
+                n = new SaveProgress();
+                n.Gen = g;
+                n.Level = level;
+                n.Prestige = prestige;
+                n.Money = money;
             }
-            if (g != SaveGen.E) prestige = 0;
-            else Num(editBox[1], out prestige);
             BuildInfo b = BuildFor(v);
             if (b == null) { editError = "Версия не скачана."; Invalidate(); return; }
             try
             {
-                string id = SaveEdit.Apply(layout, v, b.Dir, editSlot, level, prestige, money);
+                SaveSlot s = Slots.CreateKind(layout, v, kind, b.Dir, false, n);
                 ResetSlots();
                 progressCache.Clear();
-                CloseModal();
-                if (id != editSlot) ShowNotice("Новые цифры записаны в новый сейв «" +
-                                               (SlotById(v.Name, id) != null ? SlotById(v.Name, id).Name : id) + "», он выбран. Прежний сейв не изменён.", false);
+                slotsPick = s.Id;
+                slotsFirst = int.MaxValue;   // show the new one: it is last in the list
+                CreateBack();
             }
             catch (Exception ex)
             {
                 editError = ex.Message;
-                Log.Write("Изменить сейв " + v.Name + ": " + ex.Message);
+                Log.Write("Создать сохранение " + v.Name + ": " + ex.Message);
                 Invalidate();
             }
         }
@@ -405,27 +407,43 @@ namespace PhasmoLauncher
         void PaintEdit(Canvas c, float w, float h)
         {
             GameVersion v = editVersion;
-            SaveSlot s = v == null ? null : SlotById(v.Name, editSlot);
-            if (v == null || s == null) return;
+            if (v == null) return;
             SaveGen g = GenOf(v);
             long maxL, maxP;
             SaveEdit.Limits(v, g, out maxL, out maxP);
-            bool hasP = g == SaveGen.E;
+            bool custom = editSlot == SaveKinds.Custom, hasP = g == SaveGen.E;
             CultureInfo ru = CultureInfo.GetCultureInfo("ru-RU");
-            Font lf = Th.F(Face.Body, 15, 600), hf = Th.F(Face.Body, 13, 400);
-            string note = s.From == SaveKinds.Progress && g == SaveGen.E
-                ? "«" + s.Name + "» берётся из актуальной перед каждым запуском, поэтому новые цифры уйдут в его копию. Основной сейв не меняется."
-                : "Основной сейв не меняется. Прежний файл остаётся в этом сейве, в папке edit-backup, можно вернуть.";
-            float dw = Math.Min(600, w - 40), iw = dw - 64;
+            Font tf = Th.F(Face.Body, 16, 700), of = Th.F(Face.Body, 14, 400), lf = Th.F(Face.Body, 15, 600), hf = Th.F(Face.Body, 13, 400);
+            const float RowH = 64, Gap = 10;
+            string note = "Новый сейв появится в списке и будет копить прогресс. Остальные сейвы и основной не меняются.";
+            float dw = Math.Min(640, w - 40), iw = dw - 64;
             float nh = c.ParaH(note, hf, iw, 19.5f);
             int rows = hasP ? 3 : 2;
-            float dh = 32 + 16 + 18 + 36 + 22 + rows * 52 + 8 + 40 + 18 + nh + (editError != null ? 8 + 20 : 0) + 18 + 48 + 32;
+            float fieldsH = custom ? 18 + rows * 52 + 8 + 40 : 0;
+            float listH = SaveKinds.Templates.Length * RowH + (SaveKinds.Templates.Length - 1) * Gap;
+            float dh = 32 + 16 + 18 + 36 + 22 + listH + fieldsH + 18 + nh + (editError != null ? 8 + 20 : 0) + 18 + 48 + 32;
             RectangleF d = Dialog(c, w, h, dh, dw);
             float x = d.X + 32, y = d.Y + 32;
             Label(c, "Версия " + v.Name, Th.Accent, x, y + 8);
             y += 16 + 18;
-            c.Fit("ИЗМЕНИТЬ «" + s.Name.ToUpperInvariant() + "»", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18, iw);
+            c.Text("СОЗДАТЬ СОХРАНЕНИЕ", Th.F(Face.Head, 32, 500), Th.Text, x, y + 18);
             y += 36 + 22;
+            foreach (string kind in SaveKinds.Templates)
+            {
+                RectangleF o = new RectangleF(x, y, iw, RowH);
+                string id = "create:" + kind, k2 = kind;
+                bool on = kind == editSlot, hover = Hover(id);
+                c.Box(o, on ? Th.OkBg : Th.Card, on ? Th.Accent : hover ? Th.Line2 : Th.CardLine, 12);
+                float cx = x + 18 + 9, cy = y + RowH / 2;
+                if (on) { c.Circle(cx, cy, 9, Th.Accent); c.Circle(cx, cy, 3.5f, Th.Bg); }
+                else c.Ring(cx, cy, 9, hover ? Th.Text3 : Th.Future, 1.5f);
+                float tx = cx + 9 + 14;
+                c.Fit(SaveKinds.Title(kind), tf, Th.Text, tx, y + 21, iw - (tx - x) - 16);
+                c.Fit(SaveKinds.Describe(kind, g, null, null), of, Th.Text2, tx, y + 43, iw - (tx - x) - 16);
+                AddHot(o, id, delegate { editSlot = k2; editError = null; Invalidate(); });
+                y += RowH + Gap;
+            }
+            y -= Gap;
             string[] labels = { "Уровень", "Престиж", "Деньги" };
             string[] hints =
             {
@@ -433,25 +451,31 @@ namespace PhasmoLauncher
                 "до " + maxP.ToString(CultureInfo.InvariantCulture),
                 "$"
             };
-            for (int i = 0; i < 3; i++)
+            if (custom)
             {
-                if (i == 1 && !hasP) { editRect[1] = RectangleF.Empty; continue; }
-                c.Text(labels[i], lf, Th.Text, x, y + 20);
-                RectangleF box = new RectangleF(x + 130, y, 200, 40);
-                c.Box(box, Th.Bg, Th.Line2, 8);
-                editRect[i] = new RectangleF(box.X + 12, box.Y, box.Width - 24, box.Height);
-                c.Text(hints[i], hf, Th.Text2, box.Right + 14, y + 20);
-                y += 52;
+                y += 18;
+                for (int i = 0; i < 3; i++)
+                {
+                    if (i == 1 && !hasP) { editRect[1] = RectangleF.Empty; continue; }
+                    c.Text(labels[i], lf, Th.Text, x, y + 20);
+                    RectangleF box = new RectangleF(x + 130, y, 200, 40);
+                    c.Box(box, Th.Bg, Th.Line2, 8);
+                    editRect[i] = new RectangleF(box.X + 12, box.Y, box.Width - 24, box.Height);
+                    c.Text(hints[i], hf, Th.Text2, box.Right + 14, y + 20);
+                    y += 52;
+                }
+                y += 8;
+                BtnLeft(c, "create:mine", x, y, 40, "Взять из «Мой сейв»", Kind.Ghost, Ico.None, CreateFromMine);
+                y += 40;
             }
-            y += 8;
-            BtnLeft(c, "edit:main", x, y, 40, "Взять из основного", Kind.Ghost, Ico.None, EditFromMain);
-            y += 40 + 18;
+            else for (int i = 0; i < 3; i++) editRect[i] = RectangleF.Empty;
+            y += 18;
             c.Para(note, hf, Th.Text3, x, y, iw, 19.5f);
             y += nh;
             if (editError != null) { c.Fit(editError, Th.F(Face.Body, 14, 600), Th.Err, x, y + 8 + 10, iw); y += 8 + 20; }
             y += 18;
-            float l = BtnRight(c, "edit:save", x + iw, y, 48, "Сохранить", Kind.Primary, Ico.None, EditSave);
-            BtnRight(c, "edit:cancel", l - 12, y, 48, "Отмена", Kind.Ghost, Ico.None, CloseModal);
+            float l = BtnRight(c, "create:save", x + iw, y, 48, "Создать", Kind.Primary, Ico.None, CreateSave);
+            BtnRight(c, "create:cancel", l - 12, y, 48, "Отмена", Kind.Ghost, Ico.None, CreateBack);
             BeginInvoke(new MethodInvoker(PlaceEditBoxes));   // field positions are known only after drawing
         }
     }
@@ -469,7 +493,10 @@ namespace PhasmoLauncher
         {
             warn = false;
             SaveSlot ds = SlotById(v.Name, doneSlot);
-            string s = ds != null ? "Игра закрыта, прогресс записан в «" + ds.Name + "»." : "Игра закрыта, ваш сейв на месте.";
+            string s = ds == null ? "Игра закрыта, ваш сейв на месте."
+                     : ds.IsMine ? "Игра закрыта, сейв не изменился, копии нет."
+                     : doneKept ? "Игра закрыта, прогресс записан в новый сейв «" + ds.Name + "», он выбран. Основной сейв не тронут."
+                     : "Игра закрыта, прогресс записан в «" + ds.Name + "».";
             SessionRecord r = readOnly ? previewRecord : SessionRecord.Load(layout);
             if (r != null && r.Version == v.Name)
             {

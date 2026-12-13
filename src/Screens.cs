@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -1416,21 +1416,18 @@ namespace PhasmoLauncher
             }
         }
 
-        /// <summary>Row above "Играть": "Сейв: name · играли ..." and the "Сменить или сохранить" button.</summary>
+        /// <summary>Row above "Играть": "Сейв: name · играли ..." and the "Сменить" button.</summary>
         void PaintSaveRow(Canvas c, float x, float y, float w, GameVersion v, SaveSlot s, bool enabled)
         {
             RectangleF r = new RectangleF(x, y, w, 56);
             c.Box(r, Th.Card, Th.CardLine2, 12);
             Floppy(c, x + 16, y + 19, 18, Th.Accent);
-            string bt = "Сменить или сохранить", et = "Изменить";
-            float bw = BtnW(c, bt, 36, Ico.None), ew = BtnW(c, et, 36, Ico.None);
+            string bt = "Сменить";
+            float bw = BtnW(c, bt, 36, Ico.None);
             GameVersion sv = v;
-            SaveSlot ss = s;
             Btn(c, "pane:slots", new RectangleF(x + w - 10 - bw, y + 10, bw, 36), bt, enabled ? Kind.Ghost : Kind.Disabled, Ico.None, delegate { OpenSlots(sv); });
-            bool canEdit = enabled && GenOf(v) != SaveGen.Unknown && BuildFor(v) != null;
-            Btn(c, "pane:edit", new RectangleF(x + w - 10 - bw - 8 - ew, y + 10, ew, 36), et, canEdit ? Kind.Ghost : Kind.Disabled, Ico.None, delegate { OpenEdit(sv, ss); });
             Font nf = Th.F(Face.Body, 15, 600), wf = Th.F(Face.Body, 14, 400);
-            float lx = x + 16 + 18 + 12, cy = y + 28, end = x + w - 10 - bw - 8 - ew - 16;
+            float lx = x + 16 + 18 + 12, cy = y + 28, end = x + w - 10 - bw - 16;
             string nums = SlotNumbers(v, s);
             string when = (nums.Length > 0 ? " · " + nums : "") + " · " + s.When;
             lx += c.Text("Сейв: ", wf, Th.Text2, lx, cy);
@@ -1453,8 +1450,8 @@ namespace PhasmoLauncher
             List<SaveSlot> all = SlotsOf(v.Name);
             float dw = Math.Min(720, w - 40), iw = dw - 64;
             Font introF = Th.F(Face.Body, 14, 400), footF = Th.F(Face.Body, 13, 400);
-            string intro = "Прогресс " + v.Name + " записывается в отмеченный сейв. Двойной щелчок по имени — переименовать. " +
-                           "Основной сейв актуальной версии здесь не показан, программа его не меняет.";
+            string intro = "Прогресс " + v.Name + " записывается в отмеченный сейв. «Мой сейв» — оригинал: он собирается из основного перед каждым запуском, " +
+                           "а игра на нём сохранится в новый «Мой сейв + прогресс». Двойной щелчок по имени — переименовать.";
             float ih = c.ParaH(intro, introF, iw, 21);
             string foot = slotsError ?? "Удалить нельзя только тот, что отмечен. Удалённые сейвы лежат в корзине Windows.";
             float playW = BtnW(c, "Играть на этом сейве", 48, Ico.None), doneW = BtnW(c, "Готово", 48, Ico.None);
@@ -1492,8 +1489,7 @@ namespace PhasmoLauncher
             y += listH + 18;
 
             // new save
-            float nx = x + c.Text("Новый сейв:", Th.F(Face.Body, 14, 600), Th.Text2, x, y + 20) + 14;
-            NewSlotButtons(c, v, nx, y);
+            NewSlotButtons(c, v, x, y);
             y += 40 + 18;
             c.Line(x, y + .5f, x + iw, y + .5f, Th.Line, 1);
             y += 1 + 18;
@@ -1524,11 +1520,16 @@ namespace PhasmoLauncher
             else c.Ring(cx, cy, 9, hover ? Th.Text3 : Th.Future, 1.5f);
 
             // "Копия" and "Удалить" on the right; the selected save has no "Удалить", its spot stays empty
+            // «Мой сейв»: neither, it is built from the main save before every launch
             float right = x + w - 16;
             string dt = "Удалить";
             float dl = right - LinkW(c, dt);
-            if (!picked) LinkC(c, "slot:del:" + id, dl, cy, dt, Th.Err, Color.FromArgb(255, 0xF2, 0x84, 0x79), delegate { SlotDelete(id); });
-            float cl = BtnRight(c, "slot:copy:" + id, dl - 16, y + (SlotRowH - 34) / 2, 34, "Копия", Kind.Ghost, Ico.None, delegate { SlotCopy(id); });
+            float cl = right + 16;
+            if (!s.IsMine)
+            {
+                if (!picked) LinkC(c, "slot:del:" + id, dl, cy, dt, Th.Err, Color.FromArgb(255, 0xF2, 0x84, 0x79), delegate { SlotDelete(id); });
+                cl = BtnRight(c, "slot:copy:" + id, dl - 16, y + (SlotRowH - 34) / 2, 34, "Копия", Kind.Ghost, Ico.None, delegate { SlotCopy(id); });
+            }
 
             float tx = cx + 9 + 14, tw = cl - 16 - tx;
             if (id == slotsRename)

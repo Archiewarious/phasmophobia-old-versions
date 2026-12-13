@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -290,14 +290,11 @@ namespace PhasmoLauncher
             }
             string cur = Slots.CurrentId(L, version);
             if (cur != null) return cur;
-            // first run without the window's choice: the suggested kind (own progress if there is one)
+            // first run: «Мой сейв» if it can be built, otherwise «0 (бомж)»
             GameVersion v = Catalog.Find(version);
             BuildFacts f = v != null && buildDir != null ? SaveAdapter.Detect(buildDir) : null;
             if (f != null && f.Gen != SaveGen.Unknown)
-            {
-                bool hasOld = f.Gen != SaveGen.E && MainSave.Old(MainSave.Text(L)) != null;
-                return Slots.CreateKind(L, v, SaveKinds.Suggested(f.Gen, hasOld), buildDir, true).Id;
-            }
+                return Slots.CreateKind(L, v, SaveKinds.First(SaveKinds.MineAvailable(f.Gen, MainSave.Text(L))), buildDir, true).Id;
             SaveSlot s = copy ? Slots.CreateFromMain(L, version, "Сейв 1", true) : Slots.CreateEmpty(L, version, "Сейв 1", true);
             return s.Id;
         }
@@ -368,6 +365,9 @@ namespace PhasmoLauncher
                     Log.Write("Статистика не перенесена: " + ex);
                     rec.Extra["stats"] = "Статистика не перенесена в актуальную версию: " + ex.Message;
                 }
+                // a game on «Мой сейв» goes into a new «Мой сейв + прогресс»; «Мой сейв» itself is built again next time
+                SaveSlot kept = Slots.KeepMine(L, version, slotId);
+                if (kept != null) { rec.Extra["kept"] = kept.Id; rec.Extra["keptName"] = kept.Name; }
                 AfterGame(L, rec, version, slotId);
                 rec.End("ok", null);
             }
@@ -500,6 +500,7 @@ namespace PhasmoLauncher
                     string stats = StatsSync.Recover(L);
                     if (stats != null) Log.Write(stats);
                     Slots.CleanupTemp(L);
+                    Slots.KeepAllMine(L);
                     migrated = Migration.Run(L);
                     if (migrated != null) Log.Write(migrated);
                     return r;

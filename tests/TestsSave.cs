@@ -17,9 +17,9 @@ static partial class Tests
         Run("Поколение сейва на скачанных сборках (только чтение, копия метаданных)", TestDetectReal);
         Run("Запись сейва: без изменений не пишет, прежний файл в edit-backup, последние 10", TestSaveWrite);
         Run("Fit: престиж, уровень 0.9, призраки и карты, которых нет в версии", TestFit);
-        Run("Новый сейв: «Мой прогресс», «Стандартный 666», «Новая игра (бомж)»; обрыв до переименования", TestCreateKind);
-        Run("Перед запуском: «Мой прогресс» 0.9+ берётся из основного заново, основной не меняется", TestBeforeLaunch);
-        Run("«Изменить»: пределы, правка всегда в новую копию, оригинал не тронут", TestSaveEdit);
+        Run("Новый сейв: «Мой сейв», шаблоны «666», «0 (бомж)», «Свой» для B–E; обрыв до переименования", TestCreateKind);
+        Run("«Мой сейв»: заново из основного, итог игры в «+ прогресс», обрыв, основной не меняется", TestBeforeLaunch);
+        Run("«Свой»: пределы уровня, престижа и денег", TestSaveEdit);
         Run("last-session.ini: запись и чтение", TestSessionRecord);
         Run("Сквозная статистика: туда и обратно, прибавка, бэкап основного", TestStatsRoundTrip);
         Run("Сквозная статистика: обрыв на журнале, после записи, чужая правка, выключено", TestStatsCrash);
@@ -435,44 +435,75 @@ static partial class Tests
         string bd = FitBuildD();
         GameVersion v08 = Catalog.Find("0.8.1.7");
 
-        SaveSlot p = Slots.CreateKind(l, v08, SaveKinds.Progress, bd, true);
-        Check(p.Name == "Мой прогресс" && p.From == SaveKinds.Progress, "«Мой прогресс»: имя и from");
+        SaveSlot p = Slots.CreateKind(l, v08, SaveKinds.Mine, bd, true);
+        Check(p.Name == "Мой сейв" && p.IsMine, "«Мой сейв»: имя и from");
         Es3Text tp = ReadEs3(p.GameDir);
         Check(tp.GetInt("Level") == 87 && tp.GetInt("Prestige") == 0 && tp.GetInt("PlayersMoney") == 11562081, "D: уровень 87 из основного, престиж 0, деньги");
         Check(p.HasSettings, "настройки из основного ключа");
+        Check(Slots.CreateKind(l, v08, SaveKinds.Mine, bd, false).Id == p.Id && Slots.List(l, v08.Name).Count == 1, "«Мой сейв» один на версию");
+        bool refused = false;
+        try { Slots.Delete(l, v08.Name, p.Id); } catch (InvalidOperationException) { refused = true; }
+        bool refused2 = false;
+        try { Slots.Rename(l, v08.Name, p.Id, "Другое"); } catch (InvalidOperationException) { refused2 = true; }
+        bool refused3 = false;
+        try { Slots.CreateCopy(l, v08.Name, p.Id, false); } catch (InvalidOperationException) { refused3 = true; }
+        Check(refused && refused2 && refused3, "«Мой сейв» не удаляется, не переименовывается и не копируется руками");
 
         SaveSlot s = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, false);
         Es3Text ts = ReadEs3(s.GameDir);
         Check(ts.GetInt("Level") == 666 && ts.GetInt("PlayersMoney") == 666666 && ts.GetInt("LighterInventory") == 666 && ts.GetInt("TripodInventory") == 666
-              && ts.GetInt("Prestige") == 0, "«Стандартный 666»");
+              && ts.GetInt("Prestige") == 0 && s.Name == "666 (не бомж)", "«666 (не бомж)»");
         Check(!s.HasSettings, "без чужих настроек");
 
         SaveSlot n = Slots.CreateKind(l, v08, SaveKinds.NewGame, bd, false);
         Es3Text tn = ReadEs3(n.GameDir);
         Check(tn.GetInt("Level") == 1 && tn.GetInt("PlayersMoney") == 0 && tn.GetInt("Experience") == 0 && tn.GetInt("Prestige") == 0,
-              "«Новая игра (бомж)»: файл уровня 1, не пустая папка");
+              "«0 (бомж)»: файл уровня 1, не пустая папка");
         // a file of a few keys made 0.8.1.7 take its cloud backup (12.12): D kinds are a copy of the main save
         Check(tn.Has("diedAmount") && ts.Has("diedAmount") && tn.GetInt("LighterInventory") == 0, "D: «бомж» и «666» — копия основного, предметы обнулены");
         // 0.8.1.7 shows the larger of Level and myTotalExp / 100 (12.12: a copy with myTotalExp 178140 showed 1781)
         Check(tn.GetInt("myTotalExp") == 100 && ts.GetInt("myTotalExp") == 66600, "D: myTotalExp вместе с уровнем");
         SaveSlot s2 = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, false);
-        Check(s2.Id != s.Id && s2.Name != s.Name, "второй «Стандартный» — своё имя: " + s2.Name);
+        Check(s2.Id != s.Id && s2.Name != s.Name, "второй «666» — своё имя: " + s2.Name);
+        Check(Slots.List(l, v08.Name)[0].Id == p.Id, "«Мой сейв» первый в списке");
+
+        // «Свой»: numbers by hand, within the version's limits; items of the main save
+        SaveProgress num = new SaveProgress();
+        num.Level = 123; num.Money = 4567;
+        SaveSlot cu = Slots.CreateKind(l, v08, SaveKinds.Custom, bd, false, num);
+        Es3Text tcu = ReadEs3(cu.GameDir);
+        Check(cu.Name == "Свой" && tcu.GetInt("Level") == 123 && tcu.GetInt("myTotalExp") == 12300 && tcu.GetInt("PlayersMoney") == 4567
+              && tcu.GetInt("LighterInventory") == 3 && tcu.GetInt("Prestige") == 0, "D «Свой»: 123, $4567, предметы из основного");
+        num.Level = 0;
+        bool bad = false;
+        try { Slots.CreateKind(l, v08, SaveKinds.Custom, bd, false, num); } catch (ArgumentException) { bad = true; }
+        Check(bad, "«Свой» с уровнем 0 не создаётся");
 
         // C: experience, money, the items the version knows
         string bc = FakeBuild("fit-C", true, new[] { "saveData.txt", "SaveFile.es3", "myTotalExp", "LighterInventory" }, new[] { "Spirit" });
         GameVersion v063 = Catalog.Find("0.6.3.1");
-        SaveSlot pc = Slots.CreateKind(l, v063, SaveKinds.Progress, bc, false);
+        SaveSlot pc = Slots.CreateKind(l, v063, SaveKinds.Mine, bc, false);
         Es3Text tc = new Es3Text(Es3.Decrypt(File.ReadAllBytes(Path.Combine(pc.GameDir, SaveAdapter.FileC))));
         Check(tc.GetInt("myTotalExp") == 8700 && tc.GetInt("PlayersMoney") == 11562081 && tc.GetInt("LighterInventory") == 3 && !tc.Has("TripodInventory"),
               "C: опыт, деньги и только знакомые предметы");
         SaveSlot nc = Slots.CreateKind(l, v063, SaveKinds.NewGame, bc, false);
         Check(Directory.GetFiles(nc.GameDir).Length == 0, "C «Новая игра»: пустая папка");
 
-        // E offers only «Мой прогресс»
-        bool threw = false;
-        try { Slots.CreateKind(l, Catalog.Find("0.9.6.1"), SaveKinds.Standard, FitBuildE(), false); }
-        catch (InvalidOperationException) { threw = true; }
-        Check(threw, "0.9+: «Стандартный» не предлагается");
+        // E templates: from a copy of the main save (an empty 0.9+ save is replaced from the cloud, 12.12)
+        GameVersion v09 = Catalog.Find("0.9.6.1");
+        SaveSlot se = Slots.CreateKind(l, v09, SaveKinds.Standard, FitBuildE(), false);
+        Es3Text tse = ReadEs3(se.GameDir);
+        Check(tse.GetInt("NewLevel") == 666 && tse.GetInt("Prestige") == 0 && tse.GetInt("PrestigeIndex") == 0 && tse.GetInt("PlayersMoney") == 666666
+              && tse.GetInt("Experience") == 0 && tse.Has("diedAmount"), "E «666»: копия основного, престиж и индекс 0");
+        SaveSlot ne = Slots.CreateKind(l, v09, SaveKinds.NewGame, FitBuildE(), false);
+        Es3Text tne = ReadEs3(ne.GameDir);
+        Check(tne.GetInt("NewLevel") == 1 && tne.GetInt("PlayersMoney") == 0 && tne.GetInt("TripodInventory") == 0 && tne.GetInt("Prestige") == 0, "E «0 (бомж)»");
+        num.Level = 500; num.Prestige = 3; num.Money = 42;
+        SaveSlot ce = Slots.CreateKind(l, v09, SaveKinds.Custom, FitBuildE(), false, num);
+        Es3Text tce = ReadEs3(ce.GameDir);
+        Check(tce.GetInt("NewLevel") == 500 && tce.GetInt("Prestige") == 3 && tce.GetInt("PrestigeIndex") == 3 && tce.GetInt("PlayersMoney") == 42
+              && tce.GetInt("Experience") == 0 && tce.GetInt("TripodInventory") == 4, "E «Свой»: уровень, престиж и индекс, деньги, предметы на месте");
+        bool threw;
 
         // B «Стандартный 666»: items under the game's own misspelled keys
         string bb = FakeBuild("fit-B", true, new[] { "saveData.txt", "PlayersMoney", "CrucifixNnventory", "SaltInventory" }, new[] { "Spirit" });
@@ -501,7 +532,7 @@ static partial class Tests
         SaveLayout l = SynthLayout("before", SampleE());
         string be = FitBuildE();
         GameVersion v09 = Catalog.Find("0.9.6.1");
-        SaveSlot p = Slots.CreateKind(l, v09, SaveKinds.Progress, be, true);
+        SaveSlot p = Slots.CreateKind(l, v09, SaveKinds.Mine, be, true);
         Check(ReadEs3(p.GameDir).GetInt("NewLevel") == 999, "создан уже с уровнем 999");
 
         // the main save moved on since: the next launch takes it again
@@ -515,53 +546,71 @@ static partial class Tests
         Es3Text t = ReadEs3(p.GameDir);
         Check(t.GetInt("PlayersMoney") == 5 && t.GetInt("NewLevel") == 999 && t.GetInt("Prestige") == 20, "свежие деньги из основного, срезано по версии");
         Check(File.ReadAllText(Path.Combine(p.GameDir, SaveAdapter.FileDE + ".bac")) == "bac", ".bac игры тоже взят");
-        Check(said.Count > 0 && said[0] == "«Мой прогресс» взят из актуальной версии", "сообщение");
+        Check(said.Contains("«Мой сейв» собран из основного сейва"), "сообщение");
         Check(BytesEqual(mainBefore, File.ReadAllBytes(MainSave.FilePath(l))), "основной сейв не изменился");
-        Check(!Directory.Exists(Path.Combine(p.Dir, "edit-backup")) || Directory.GetFiles(Path.Combine(p.Dir, "edit-backup")).Length <= 1,
-              "edit-backup не копится от пересборки");
+        Check(Ini.Load(p.IniPath).Get("mine", "pending", "") == "1", "перед игрой отмечено: ждём итог");
+
+        // the game changed nothing: no copy
+        Check(Slots.KeepMine(l, v09.Name, p.Id) == null && Slots.List(l, v09.Name).Count == 1 && Ini.Load(p.IniPath).Get("mine", "pending", "") == "",
+              "игра ничего не поменяла — копии нет");
+
+        // the game played: the result goes into «Мой сейв + прогресс», selected; «Мой сейв» is built again next time
+        SaveFit.BeforeLaunch(l, p, v09, be);
+        Es3Text g = ReadEs3(p.GameDir);
+        g.SetInt("PlayersMoney", 777, false);
+        File.WriteAllBytes(Path.Combine(p.GameDir, SaveAdapter.FileDE), Es3.Encrypt(g.Text));
+        SaveSlot k = Slots.KeepMine(l, v09.Name, p.Id);
+        Check(k != null && k.Name == "Мой сейв + прогресс" && k.From == SaveKinds.MinePlus && k.Source == "Мой сейв" && Slots.CurrentId(l, v09.Name) == k.Id,
+              "итог игры — новый «Мой сейв + прогресс», он выбран");
+        Check(ReadEs3(k.GameDir).GetInt("PlayersMoney") == 777 && k.HasSettings, "в нём прогресс игры и настройки");
+        Check(Slots.KeepMine(l, v09.Name, p.Id) == null, "второй раз не копирует");
+        SaveFit.BeforeLaunch(l, p, v09, be);
+        Check(ReadEs3(p.GameDir).GetInt("PlayersMoney") == 5 && ReadEs3(k.GameDir).GetInt("PlayersMoney") == 777, "«Мой сейв» снова из основного, копия не тронута");
+
+        // a broken session left the game in «Мой сейв»: the next launch saves it first
+        g = ReadEs3(p.GameDir);
+        g.SetInt("PlayersMoney", 888, false);
+        File.WriteAllBytes(Path.Combine(p.GameDir, SaveAdapter.FileDE), Es3.Encrypt(g.Text));
+        said = SaveFit.BeforeLaunch(l, p, v09, be);
+        SaveSlot k2 = Slots.Current(l, v09.Name);
+        Check(k2.Name == "Мой сейв + прогресс (2)" && ReadEs3(k2.GameDir).GetInt("PlayersMoney") == 888 && ReadEs3(p.GameDir).GetInt("PlayersMoney") == 5,
+              "обрыв: игра сохранена в «" + k2.Name + "» до пересборки");
+        // ...or the window's start does
+        g = ReadEs3(p.GameDir);
+        g.SetInt("PlayersMoney", 999, false);
+        File.WriteAllBytes(Path.Combine(p.GameDir, SaveAdapter.FileDE), Es3.Encrypt(g.Text));
+        Check(Slots.KeepAllMine(l) == 1 && ReadEs3(Slots.Current(l, v09.Name).GameDir).GetInt("PlayersMoney") == 999, "обрыв: при старте окна тоже");
+        Check(BytesEqual(mainBefore, File.ReadAllBytes(MainSave.FilePath(l))), "основной сейв так и не изменился");
 
         // other saves are only fitted
-        SaveSlot c = Slots.CreateCopy(l, v09.Name, p.Id, false);
+        SaveSlot c = Slots.CreateCopy(l, v09.Name, k.Id, false);
         Es3Text ct = ReadEs3(c.GameDir);
         ct.SetInt("PlayersMoney", 77, false);
         File.WriteAllBytes(Path.Combine(c.GameDir, SaveAdapter.FileDE), Es3.Encrypt(ct.Text));
         SaveFit.BeforeLaunch(l, c, v09, be);
         Check(ReadEs3(c.GameDir).GetInt("PlayersMoney") == 77, "копия не берётся из основного");
+
+        // D: «Мой сейв» from the main save's pre-prestige progress, again before every launch
+        SaveLayout ld = SynthLayout("before-d", MainWithOld());
+        string bd = FitBuildD();
+        GameVersion v08 = Catalog.Find("0.8.1.7");
+        SaveSlot md = Slots.CreateKind(ld, v08, SaveKinds.Mine, bd, true);
+        Es3Text gd = ReadEs3(md.GameDir);
+        gd.SetInt("Level", 5, false);
+        File.WriteAllBytes(Path.Combine(md.GameDir, SaveAdapter.FileDE), Es3.Encrypt(gd.Text));
+        SaveFit.BeforeLaunch(ld, md, v08, bd);
+        Check(ReadEs3(md.GameDir).GetInt("Level") == 87 && ReadEs3(md.GameDir).GetInt("Prestige") == 0, "D: «Мой сейв» снова 87 из основного");
+
+        // no own progress: no «Мой сейв», the first save is «0 (бомж)»
+        Check(!SaveKinds.MineAvailable(SaveGen.D, SampleE()) && SaveKinds.MineAvailable(SaveGen.E, SampleE()) && !SaveKinds.MineAvailable(SaveGen.E, null)
+              && SaveKinds.First(false) == SaveKinds.NewGame && SaveKinds.First(true) == SaveKinds.Mine, "когда «Мой сейв» есть и что вместо него");
     }
 
     static void TestSaveEdit()
     {
-        SaveLayout l = SynthLayout("edit", MainWithOld());
-        string bd = FitBuildD();
-        GameVersion v08 = Catalog.Find("0.8.1.7");
-        SaveSlot s = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, true);
-        byte[] sBefore = File.ReadAllBytes(Path.Combine(s.GameDir, SaveAdapter.FileDE));
-        string id = SaveEdit.Apply(l, v08, bd, s.Id, 100, 0, 500);
-        Check(id != s.Id && BytesEqual(sBefore, File.ReadAllBytes(Path.Combine(s.GameDir, SaveAdapter.FileDE))), "D: сам сейв не тронут, правка в новой копии");
-        SaveSlot sc = Slots.Find(l, v08.Name, id);
-        Check(sc.Name == "Копия «" + s.Name + "»" && Slots.CurrentId(l, v08.Name) == id, "копия «" + sc.Name + "» выбрана");
-        Es3Text t = ReadEs3(sc.GameDir);
-        Check(t.GetInt("Level") == 100 && t.GetInt("myTotalExp") == 10000 && t.GetInt("PlayersMoney") == 500 && t.GetInt("LighterInventory") == 666, "уровень и деньги, предметы на месте");
-        int slotsNow = Slots.List(l, v08.Name).Count;
-        Check(SaveEdit.Apply(l, v08, bd, id, 100, 0, 500) == id && Slots.List(l, v08.Name).Count == slotsNow, "те же цифры — новой копии нет");
-
-        GameVersion v09 = Catalog.Find("0.9.6.1");
+        GameVersion v08 = Catalog.Find("0.8.1.7"), v09 = Catalog.Find("0.9.6.1");
         Check(SaveEdit.Check(v09, SaveGen.E, 1000, 0, 0) != null && SaveEdit.Check(v09, SaveGen.E, 999, 21, 0) != null
               && SaveEdit.Check(v09, SaveGen.E, 999, 20, 0) == null && SaveEdit.Check(v08, SaveGen.D, 0, 0, 0) != null, "пределы");
-
-        SaveLayout le = SynthLayout("edit-e", SampleE());
-        string be = FitBuildE();
-        SaveSlot p = Slots.CreateKind(le, v09, SaveKinds.Progress, be, true);
-        byte[] pBefore = File.ReadAllBytes(Path.Combine(p.GameDir, SaveAdapter.FileDE));
-        string cid = SaveEdit.Apply(le, v09, be, p.Id, 500, 3, 42);
-        Check(cid != p.Id, "«Мой прогресс» 0.9+: правка ушла в копию");
-        SaveSlot c = Slots.Find(le, v09.Name, cid);
-        Check(c.Name == "Копия «Мой прогресс»" && c.From == "copy", "копия: " + c.Name);
-        Es3Text ct = ReadEs3(c.GameDir);
-        Check(ct.GetInt("NewLevel") == 500 && ct.GetInt("Experience") == 0 && ct.GetInt("Prestige") == 3 && ct.GetInt("PrestigeIndex") == 3
-              && ct.GetInt("PlayersMoney") == 42, "E: уровень, опыт 0, престиж и индекс, деньги");
-        Check(BytesEqual(pBefore, File.ReadAllBytes(Path.Combine(p.GameDir, SaveAdapter.FileDE))), "«Мой прогресс» не тронут");
-        Check(Slots.CurrentId(le, v09.Name) == cid, "копия стала выбранной");
     }
 
     static void TestSessionRecord()

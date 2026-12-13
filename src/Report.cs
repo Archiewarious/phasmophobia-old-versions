@@ -139,7 +139,10 @@ namespace PhasmoLauncher
         {
             switch (from ?? "")
             {
-                case SaveKinds.Progress: case SaveKinds.Standard: case SaveKinds.NewGame: return "«" + SaveKinds.Title(from) + "»";
+                case SaveKinds.Mine: return "«Мой сейв» (собран из основного)";
+                case SaveKinds.MinePlus: return "«Мой сейв + прогресс»";
+                case SaveKinds.Progress: return "«Мой прогресс» (до 13.12)";
+                case SaveKinds.Standard: case SaveKinds.NewGame: case SaveKinds.Custom: return "шаблон «" + SaveKinds.Title(from) + "»";
                 case "copy": return "копия другого сейва";
                 case "main": return "копия основного";
                 case "empty": return "пустой";

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -265,6 +265,8 @@ namespace PhasmoLauncher
         public string Name, From, Source, Created, Played;   // From: empty | main | copy | migrated | restored; dates "yyyy-MM-dd HH:mm"
 
         public string GameDir { get { return Path.Combine(Dir, "game"); } }
+        /// <summary>«Мой сейв»: built from the main save before every launch; can't be deleted, renamed or copied.</summary>
+        public bool IsMine { get { return From == SaveKinds.Mine; } }
         public string RegPath { get { return Path.Combine(Dir, RegFile.FileName); } }
         public string IniPath { get { return Path.Combine(Dir, "slot.ini"); } }
         public bool HasSettings { get { return File.Exists(RegPath); } }
@@ -274,6 +276,7 @@ namespace PhasmoLauncher
         {
             get
             {
+                if (IsMine) return "оригинал: собирается из основного перед каждым запуском";
                 if (!string.IsNullOrEmpty(Played)) return "играли " + Show(Played);
                 switch (From)
                 {
@@ -283,8 +286,10 @@ namespace PhasmoLauncher
                     case "migrated": return "перенесён " + Show(Created);
                     case "restored": return "восстановлен " + Show(Created);
                     case SaveKinds.Progress: return "новый, из актуальной версии";
-                    case SaveKinds.Standard: return "новый, стандартный";
+                    case SaveKinds.Standard: return "новый, 666";
                     case SaveKinds.NewGame: return "новый, с нуля";
+                    case SaveKinds.Custom: return "новый, свои цифры";
+                    case SaveKinds.MinePlus: return "из «" + (string.IsNullOrEmpty(Source) ? "Мой сейв" : Source) + "» от " + Show(Created);
                 }
                 return "создан " + Show(Created);
             }
@@ -355,7 +360,8 @@ namespace PhasmoLauncher
                 if (id.StartsWith(".") || !File.Exists(Path.Combine(d, "slot.ini"))) continue;
                 r.Add(Load(version, d));
             }
-            r.Sort(delegate (SaveSlot a, SaveSlot b) { return string.CompareOrdinal(a.Id, b.Id); });   // id is the creation time
+            // «Мой сейв» first, the rest by id (the creation time)
+            r.Sort(delegate (SaveSlot a, SaveSlot b) { return a.IsMine != b.IsMine ? (a.IsMine ? -1 : 1) : string.CompareOrdinal(a.Id, b.Id); });
             return r;
         }
 
@@ -585,42 +591,129 @@ namespace PhasmoLauncher
         }
 
         /// <summary>
-        /// A save of one of the kinds «Мой прогресс», «Стандартный 666», «Новая игра (бомж)» in the version's own format.
-        /// «Мой прогресс» starts from a copy of the main save (files and settings, read-only), the others from nothing.
-        /// The file is filled and fitted while the folder is still .new-&lt;id&gt;: the save appears ready or not at all.
+        /// A save of one of the kinds: «Мой сейв» (one per version) or a template «666», «0 (бомж)», «Свой» (numbers), in the version's own format.
+        /// «Мой сейв» and the D and E templates start from a copy of the main save (files; settings for «Мой сейв»), read-only;
+        /// B and C templates from nothing. The file is filled and fitted while the folder is still .new-&lt;id&gt;: the save appears ready or not at all.
         /// </summary>
         public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select)
+        {
+            return CreateKind(L, v, kind, buildDir, select, null);
+        }
+
+        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select, SaveProgress numbers)
         {
             return Exclusive(L, delegate
             {
                 BuildFacts f = SaveAdapter.Detect(buildDir);
                 if (f == null || f.Gen == SaveGen.Unknown) throw new IOException("Не удалось определить формат сейва версии " + v.Name + ".");
-                if (!SaveKinds.Offered(f.Gen, true).Contains(kind)) throw new InvalidOperationException("У версии " + v.Name + " нет сейва «" + SaveKinds.Title(kind) + "».");
-                OldProgress old = null;
-                if (kind == SaveKinds.Progress && f.Gen != SaveGen.E)
+                string mainText = MainSave.Text(L);
+                OldProgress old = f.Gen == SaveGen.E ? null : MainSave.Old(mainText);
+                if (kind == SaveKinds.Mine)
                 {
-                    old = MainSave.Old(MainSave.Text(L));
-                    if (old == null) throw new InvalidOperationException("В основном сейве нет прогресса до престижей.");
+                    SaveSlot have = FindMine(L, v.Name);
+                    if (have != null) { if (select) SetCurrent(L, v.Name, have.Id); return have; }
+                    if (!SaveKinds.MineAvailable(f.Gen, mainText))
+                        throw new InvalidOperationException(mainText == null ? "Основного сейва нет." : "В основном сейве нет прогресса до престижей.");
+                }
+                else if (Array.IndexOf(SaveKinds.Templates, kind) < 0) throw new InvalidOperationException("Неизвестный вид сейва: " + kind);
+                if (kind == SaveKinds.Custom)
+                {
+                    if (numbers == null) throw new ArgumentException("Для «Свой» нужны уровень и деньги.");
+                    string why = SaveEdit.Check(v, f.Gen, numbers.Level, numbers.Prestige, numbers.Money);
+                    if (why != null) throw new ArgumentException(why);
                 }
                 RegData settings = null;
                 string gameFrom = null;
-                if (kind == SaveKinds.Progress)
+                if (kind == SaveKinds.Mine)
                 {
                     using (RegistryKey k = L.RegHive.OpenSubKey(L.RegParent + "\\" + L.RegName))
                         if (k != null) settings = RegFile.Read(k);
                     gameFrom = L.LiveDir;
                 }
-                // D: a file of a few keys makes 0.8.1.7 fail to load it and take its cloud backup (12.12),
-                // so every kind starts from a copy of the main save and only the progress is set
-                else if (f.Gen == SaveGen.D && File.Exists(MainSave.FilePath(L))) gameFrom = L.LiveDir;
+                else if ((f.Gen == SaveGen.D || f.Gen == SaveGen.E) && File.Exists(MainSave.FilePath(L))) gameFrom = L.LiveDir;
                 List<SaveSlot> all = List(L, v.Name);
                 string name = UniqueName(all, SaveKinds.Title(kind), null);
                 return Build(L, v.Name, name, kind, null, gameFrom, settings, select, delegate (string game)
                 {
-                    SaveKinds.Fill(game, kind, f.Gen, f, old);
+                    SaveKinds.Fill(game, kind, f.Gen, f, old, numbers);
                     SaveFit.Fit(game, v, buildDir, f, null);
                 });
             });
+        }
+
+        public static SaveSlot FindMine(SaveLayout L, string version)
+        {
+            foreach (SaveSlot s in List(L, version)) if (s.IsMine) return s;
+            return null;
+        }
+
+        /// <summary>
+        /// Before a launch on «Мой сейв» (session lock): remembers the save file as the game gets it. If the session breaks
+        /// before KeepMine, the next start or launch still finds the game's progress by the changed hash.
+        /// </summary>
+        internal static void MarkMinePending(SaveSlot s, string file)
+        {
+            string p = Path.Combine(s.GameDir, file);
+            Ini i = Ini.Load(s.IniPath);
+            i.Set("mine", "pending", "1");
+            i.Set("mine", "file", file);
+            i.Set("mine", "sha", File.Exists(p) ? FileSha(p) : "");
+            i.Save(s.IniPath);
+        }
+
+        static string FileSha(string path)
+        {
+            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+        }
+
+        /// <summary>
+        /// After a game on «Мой сейв» (session lock held, or Exclusive): if the game changed the save, the whole save goes
+        /// into a new «Мой сейв + прогресс», which becomes the selected one. «Мой сейв» is built again before its next launch.
+        /// Returns the new save, or null (nothing pending, or the game changed nothing).
+        /// </summary>
+        public static SaveSlot KeepMine(SaveLayout L, string version, string id)
+        {
+            SaveSlot s = Find(L, version, id);
+            if (s == null || !s.IsMine) return null;
+            Ini i = Ini.Load(s.IniPath);
+            if (i.Get("mine", "pending", "") != "1") return null;
+            string file = i.Get("mine", "file", "");
+            string p = file.Length > 0 ? Path.Combine(s.GameDir, file) : null;
+            SaveSlot copy = null;
+            if (p != null && File.Exists(p) && FileSha(p) != i.Get("mine", "sha", ""))
+            {
+                RegData settings = s.HasSettings ? RegFile.Load(s.RegPath) : null;
+                copy = Build(L, version, UniqueName(List(L, version), SaveKinds.Title(SaveKinds.MinePlus), null),
+                             SaveKinds.MinePlus, s.Name, s.GameDir, settings, true);
+                Point("mine-kept");
+                MarkPlayed(L, version, copy.Id);
+                Log.Write("Игра на «" + s.Name + "» версии " + version + " сохранена в «" + copy.Name + "», он выбран");
+            }
+            else Log.Write("Игра на «" + s.Name + "» версии " + version + " сейв не изменила: копии нет");
+            i.Set("mine", "pending", "");
+            i.Save(s.IniPath);
+            return copy;
+        }
+
+        /// <summary>At the window's start (session lock): progress left in «Мой сейв» by a broken session, for every version.</summary>
+        public static int KeepAllMine(SaveLayout L)
+        {
+            int n = 0;
+            if (!Directory.Exists(L.SavesDir)) return 0;
+            foreach (string vdir in Directory.GetDirectories(L.SavesDir))
+            {
+                string version = Path.GetFileName(vdir);
+                if (version.StartsWith(".") || !IsNewFormat(vdir)) continue;
+                try
+                {
+                    SaveSlot m = FindMine(L, version);
+                    if (m != null && KeepMine(L, version, m.Id) != null) n++;
+                }
+                catch (Exception ex) { Log.Write("«Мой сейв» " + version + ": " + ex.Message); }
+            }
+            return n;
         }
 
         /// <summary>Copy of a save of this version, named "Копия «X»".</summary>
@@ -630,6 +723,7 @@ namespace PhasmoLauncher
             {
                 SaveSlot src = Find(L, version, sourceId);
                 if (src == null) throw new IOException("Сейва «" + sourceId + "» больше нет.");
+                if (src.IsMine) throw new InvalidOperationException("«" + src.Name + "» собирается из основного перед каждым запуском: его копию сделает сама игра на нём.");
                 RegData settings = src.HasSettings ? RegFile.Load(src.RegPath) : null;
                 List<SaveSlot> all = List(L, version);
                 string name = UniqueName(all, CleanName("Копия «" + src.Name + "»"), null);
@@ -649,6 +743,7 @@ namespace PhasmoLauncher
                 if (clean == null) throw new ArgumentException("Имя не может быть пустым.");
                 SaveSlot s = Find(L, version, id);
                 if (s == null) throw new IOException("Сейва больше нет.");
+                if (s.IsMine) throw new InvalidOperationException("«" + s.Name + "» переименовать нельзя.");
                 clean = UniqueName(List(L, version), clean, id);
                 string vdir = L.VersionDir(version);
                 string newId = NewId(vdir, CreatedOf(s), clean, id);
@@ -741,6 +836,7 @@ namespace PhasmoLauncher
             {
                 SaveSlot s = Find(L, version, id);
                 if (s == null) return null;
+                if (s.IsMine) throw new InvalidOperationException("«" + s.Name + "» удалить нельзя: это ваш основной сейв, программа его не хранит.");
                 if (CurrentId(L, version) == id) throw new InvalidOperationException("Выбранный сейв удалить нельзя: сначала отметьте другой.");
                 RemoveDir(s.Dir, L.VersionDir(version));
                 Log.Write("Сейв «" + s.Name + "» версии " + version + " удалён (в корзину), папка " + id);

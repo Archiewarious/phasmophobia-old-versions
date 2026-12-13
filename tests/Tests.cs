@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -2171,11 +2171,11 @@ static partial class Tests
         new[] { "download-1", "0.10.1.2", "5-загрузка-1-команда" },
         new[] { "download-2", "0.10.1.2", "5-загрузка-2-качает" },
         new[] { "download-3", "0.8.1.7", "5-загрузка-3-готово" },
-        new[] { "play-ask", "0.8.1.7", "6-игра-1-какой-сейв" },
         new[] { "library", "0.8.1.7", "6-игра-2-скачана" },
         new[] { "playing", "0.8.1.7", "6-игра-3-идёт" },
         new[] { "played", "0.8.1.7", "6-игра-4-закрыта" },
-        new[] { "edit", "0.8.1.7", "6-игра-8-изменить" },
+        new[] { "edit", "0.8.1.7", "6-игра-8-создать-сохранение" },
+        new[] { "edit-custom", "0.8.1.7", "6-игра-8-создать-свой" },
         new[] { "played-problem", "0.8.1.7", "6-игра-4-закрыта-вылетела" },
         new[] { "report", "0.8.1.7", "6-игра-9-отчёт-об-ошибке" },
         new[] { "backups", "0.8.1.7", "7-настройки-резервные-копии" },

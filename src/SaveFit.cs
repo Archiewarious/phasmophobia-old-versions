@@ -47,71 +47,77 @@ namespace PhasmoLauncher
         }
     }
 
-    /// <summary>The three kinds of a new save (slot.ini from=…) besides plain copies.</summary>
+    /// <summary>Kinds of a version's save (slot.ini from=…) besides plain copies; 6л of the save architecture (13.12).</summary>
     public static class SaveKinds
     {
-        public const string Progress = "progress";    // «Мой прогресс»
-        public const string Standard = "standard";    // «Стандартный 666»
-        public const string NewGame = "newgame";      // «Новая игра (бомж)»
+        public const string Mine = "mine";            // «Мой сейв»: built from the fresh main save before every launch, keeps nothing
+        public const string MinePlus = "mineplus";    // «Мой сейв + прогресс»: what a game on «Мой сейв» left
+        public const string Progress = "progress";    // «Мой прогресс» before 13.12: an ordinary save now
+        public const string Standard = "standard";    // template «666 (не бомж)»
+        public const string NewGame = "newgame";      // template «0 (бомж)»
+        public const string Custom = "custom";        // template «Свой»: level, prestige, money by hand
 
         public const int Std = 666;
         public const int StdMoney = 666666;
+
+        /// <summary>Templates of «Создать сохранение», in the window's order.</summary>
+        public static readonly string[] Templates = { Standard, NewGame, Custom };
 
         public static string Title(string kind)
         {
             switch (kind)
             {
+                case Mine: return "Мой сейв";
+                case MinePlus: return "Мой сейв + прогресс";
                 case Progress: return "Мой прогресс";
-                case Standard: return "Стандартный 666";
-                case NewGame: return "Новая игра (бомж)";
+                case Standard: return "666 (не бомж)";
+                case NewGame: return "0 (бомж)";
+                case Custom: return "Свой";
             }
             return kind;
         }
 
-        /// <summary>Kinds a version offers. 0.9+: only «Мой прогресс» (an empty save is replaced from the game's cloud, проверено на 0.10).</summary>
-        public static List<string> Offered(SaveGen g, bool hasOld)
+        /// <summary>Whether «Мой сейв» can be built: 0.9+ from any main save, older versions from its pre-prestige progress.</summary>
+        public static bool MineAvailable(SaveGen g, string mainText)
         {
-            List<string> r = new List<string>();
-            if (g == SaveGen.E) { r.Add(Progress); return r; }
-            if (hasOld) r.Add(Progress);
-            r.Add(Standard);
-            r.Add(NewGame);
-            return r;
+            if (mainText == null || g == SaveGen.Unknown) return false;
+            return g == SaveGen.E || MainSave.Old(mainText) != null;
         }
 
-        /// <summary>The suggested choice on the first run: own progress if there is one, otherwise the standard save.</summary>
-        public static string Suggested(SaveGen g, bool hasOld)
-        {
-            return g == SaveGen.E || hasOld ? Progress : Standard;
-        }
+        /// <summary>The save of a version's first run: «Мой сейв» if it can be built, otherwise «0 (бомж)».</summary>
+        public static string First(bool mineAvailable) { return mineAvailable ? Mine : NewGame; }
 
-        /// <summary>One line for the choice window and the card: "ур. 1781 · 11 562 081 $ · мои предметы".</summary>
+        /// <summary>One line for the create window and the card: "ур. 1781 · 11 562 081 $ · мои предметы".</summary>
         public static string Describe(string kind, SaveGen g, OldProgress old, SaveProgress main)
         {
             CultureInfo ru = CultureInfo.GetCultureInfo("ru-RU");
             switch (kind)
             {
+                case Mine:
                 case Progress:
-                    if (g == SaveGen.E && main != null) return main.Short() + " · из актуальной перед каждым запуском";
+                    if (g == SaveGen.E && main != null) return main.Short() + " · из основного перед каждым запуском";
                     if (old == null) return "";
                     return "ур. " + old.LevelFor(g).ToString("#,0", ru) + " · " + old.Money.ToString("#,0", ru) + " $ · мои предметы";
                 case Standard: return "ур. 666 · 666 666 $ · по 666 предметов";
-                case NewGame: return "ур. 1 · 0 $ · как у нового игрока";
+                case NewGame: return "ур. 1 · 0 $ · без предметов, как у нового игрока";
+                case Custom: return "свои уровень и деньги, предметы из основного";
             }
             return "";
         }
 
         /// <summary>
-        /// Fills a new save's game folder (still in .new-&lt;id&gt;) for its kind. The game folder already holds a copy of
-        /// the main save for «Мой прогресс», and is empty otherwise.
+        /// Fills a save's game folder for its kind (a new one still in .new-&lt;id&gt;, or «Мой сейв» before a launch).
+        /// The folder holds a copy of the main save for «Мой сейв», for D and E templates (0.8+ pulls its cloud backup into
+        /// an empty folder or a file it fails to load, 12.12) and is empty for B and C templates.
+        /// numbers: for «Свой» only.
         /// </summary>
-        public static void Fill(string gameDir, string kind, SaveGen g, BuildFacts f, OldProgress old)
+        public static void Fill(string gameDir, string kind, SaveGen g, BuildFacts f, OldProgress old, SaveProgress numbers)
         {
             if (CrashAt != null) CrashAt("fill");
             string file = SaveAdapter.FileOf(g);
             if (file == null) throw new InvalidOperationException("Не удалось определить формат сейва этой версии.");
             string path = Path.Combine(gameDir, file);
-            if (kind == Progress)
+            if (kind == Mine || kind == Progress)
             {
                 if (g == SaveGen.E) return;                              // the copy itself; Fit cuts what the version doesn't know
                 if (old == null) throw new InvalidOperationException("В основном сейве нет прогресса до престижей.");
@@ -126,39 +132,65 @@ namespace PhasmoLauncher
                 SaveAdapter.WriteFile(path, g, text, null);
                 return;
             }
+            if (kind == NewGame && (g == SaveGen.B || g == SaveGen.C)) return;   // an empty folder: the game creates its file with level 1
+            long level, prestige = 0, money;
+            List<KeyValuePair<string, long>> items = null;   // null: keep the items of the copy
             if (kind == Standard)
             {
-                List<KeyValuePair<string, long>> items = new List<KeyValuePair<string, long>>();
+                level = Std;
+                money = StdMoney;
+                items = new List<KeyValuePair<string, long>>();
                 foreach (string i in f.Inventory) items.Add(new KeyValuePair<string, long>(i, Std));
-                string text = g == SaveGen.D && File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : Empty(g);
-                if (g == SaveGen.D)
-                {
-                    Es3Text t = new Es3Text(text);
-                    foreach (string k in t.IntKeys("\\w+Inventory")) t.SetInt(k, 0, false);   // items of newer versions in the copy
-                    foreach (KeyValuePair<string, long> i in items) t.SetInt(i.Key, i.Value, true);
-                    t.SetInt("Prestige", 0, true);
-                    t.SetInt("Experience", 0, true);
-                    t.SetInt("PlayersMoney", StdMoney, true);
-                    SaveKinds.SetLevelD(t, Std);
-                    text = t.Text;
-                }
-                else text = SetCommon(g, text, Std * 100L, StdMoney, items, f);
-                SaveAdapter.WriteFile(path, g, text, null);
+                if (items.Count == 0 && File.Exists(path) && g != SaveGen.B)   // E: the build's items aren't listed, take the copy's
+                    foreach (string k in new Es3Text(SaveAdapter.Decode(g, File.ReadAllBytes(path))).IntKeys("\\w+Inventory"))
+                        items.Add(new KeyValuePair<string, long>(k, Std));
+            }
+            else if (kind == NewGame)
+            {
+                level = 1;
+                money = 0;
+                items = new List<KeyValuePair<string, long>>();
+            }
+            else if (kind == Custom)
+            {
+                if (numbers == null) throw new ArgumentException("Для «Свой» нужны уровень и деньги.");
+                level = numbers.Level;
+                prestige = g == SaveGen.E ? Math.Max(0, numbers.Prestige) : 0;
+                money = numbers.Money;
+                if (g == SaveGen.B || g == SaveGen.C || g == SaveGen.D) items = old != null ? old.Items : new List<KeyValuePair<string, long>>();
+            }
+            else throw new InvalidOperationException("Неизвестный вид сейва: " + kind);
+
+            if (g == SaveGen.B || g == SaveGen.C)
+            {
+                SaveAdapter.WriteFile(path, g, SetCommon(g, Empty(g), level * 100, money, items, f), null);
                 return;
             }
-            if (kind == NewGame && g == SaveGen.D)
+            Es3Text e = new Es3Text(File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : Empty(g));
+            if (items != null)
             {
-                // not an empty folder: since 0.8.0.0 the game has its own cloud backup and pulls it into an empty folder,
-                // and into a file it fails to load (a file of a few keys, 12.12): a copy of the main save with the progress at zero
-                Es3Text t = new Es3Text(File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : Empty(g));
-                foreach (string k in t.IntKeys("\\w+Inventory")) t.SetInt(k, 0, false);
-                t.SetInt("Prestige", 0, true);
-                t.SetInt("PlayersMoney", 0, true);
-                t.SetInt("Experience", 0, true);
-                SaveKinds.SetLevelD(t, 1);
-                SaveAdapter.WriteFile(path, g, t.Text, null);
+                foreach (string k in e.IntKeys("\\w+Inventory")) e.SetInt(k, 0, false);   // items of other versions in the copy
+                foreach (KeyValuePair<string, long> i in items)
+                {
+                    string key = g == SaveGen.D ? KeyIn(f, i.Key) : i.Key;
+                    if (key != null) e.SetInt(key, i.Value, true);
+                }
             }
-            // B and C «Новая игра»: an empty folder, the game creates its file with level 1
+            e.SetInt("Experience", 0, true);
+            e.SetInt("PlayersMoney", money, true);
+            if (g == SaveGen.D)
+            {
+                e.SetInt("Prestige", 0, true);
+                SaveKinds.SetLevelD(e, level);
+            }
+            else
+            {
+                e.SetInt("NewLevel", level, true);
+                e.SetInt("Prestige", prestige, true);
+                long? pi = e.GetInt("PrestigeIndex");
+                if (pi.HasValue && pi.Value > prestige) e.SetInt("PrestigeIndex", prestige, false);
+            }
+            SaveAdapter.WriteFile(path, g, e.Text, null);
         }
 
         static string Empty(SaveGen g)
@@ -309,8 +341,9 @@ namespace PhasmoLauncher
         }
 
         /// <summary>
-        /// Right before the swap, under the session lock: «Мой прогресс» of 0.9+ takes the main SaveFile.txt again,
-        /// then Fit. The main save is only read. Returns what changed, for the log and the window.
+        /// Right before the swap, under the session lock: «Мой сейв» is built again from the fresh main save
+        /// (a game left there by a crash goes into «Мой сейв + прогресс» first), then Fit. The main save is only read.
+        /// Returns what changed, for the log and the window.
         /// </summary>
         public static List<string> BeforeLaunch(SaveLayout L, SaveSlot slot, GameVersion v, string buildDir)
         {
@@ -318,16 +351,12 @@ namespace PhasmoLauncher
             BuildFacts f = SaveAdapter.Detect(buildDir);
             if (f == null || v == null) return said;
             Directory.CreateDirectory(slot.GameDir);
-            if (slot.From == SaveKinds.Progress && f.Gen == SaveGen.E)
+            if (slot.From == SaveKinds.Mine)
             {
-                // fresh from the main save every time: SaveFile.txt and the game's own .bac; no edit-backup, it is rebuilt anyway
-                foreach (string name in new[] { SaveAdapter.FileDE, SaveAdapter.FileDE + ".bac" })
-                {
-                    string src = Path.Combine(L.LiveDir, name), dst = Path.Combine(slot.GameDir, name);
-                    if (!File.Exists(src)) continue;
-                    FileUtil.AtomicWrite(dst, File.ReadAllBytes(src));
-                }
-                said.Add("«" + slot.Name + "» взят из актуальной версии");
+                SaveSlot kept = Slots.KeepMine(L, slot.Version, slot.Id);
+                if (kept != null) said.Add("прошлая игра на «" + slot.Name + "» сохранена в «" + kept.Name + "»");
+                RebuildMine(L, slot, f);
+                said.Add("«" + slot.Name + "» собран из основного сейва");
             }
             said.AddRange(Fit(slot.GameDir, v, buildDir, f, Path.Combine(slot.Dir, "edit-backup")));
             try { StatsSync.Push(L, slot, v, buildDir, f); }
@@ -337,15 +366,36 @@ namespace PhasmoLauncher
                 try { File.Delete(Path.Combine(slot.Dir, StatsSync.StartFile)); } catch (Exception) { }
                 said.Add("Статистика из актуальной не перенесена: " + ex.Message);
             }
+            if (slot.From == SaveKinds.Mine) Slots.MarkMinePending(slot, SaveAdapter.FileOf(f.Gen));
             foreach (string s in said) Log.Write("Перед запуском " + v.Name + ": " + s);
             return said;
+        }
+
+        /// <summary>
+        /// «Мой сейв»: the version's save file (and the game's .bac) from the main save's folder, or removed if it has none,
+        /// then the progress for B–D (E is the copy itself). Throws if there is nothing to build from.
+        /// </summary>
+        public static void RebuildMine(SaveLayout L, SaveSlot slot, BuildFacts f)
+        {
+            string file = SaveAdapter.FileOf(f.Gen);
+            string mainText = MainSave.Text(L);
+            if (!SaveKinds.MineAvailable(f.Gen, mainText))
+                throw new InvalidOperationException(mainText == null ? "Основного сейва нет: «Мой сейв» собрать не из чего."
+                                                                       : "В основном сейве нет прогресса до престижей: «Мой сейв» собрать не из чего.");
+            foreach (string name in new[] { file, file + ".bac" })
+            {
+                string src = Path.Combine(L.LiveDir, name), dst = Path.Combine(slot.GameDir, name);
+                if (File.Exists(src)) FileUtil.AtomicWrite(dst, File.ReadAllBytes(src));
+                else if (File.Exists(dst)) File.Delete(dst);
+            }
+            SaveKinds.Fill(slot.GameDir, SaveKinds.Mine, f.Gen, f, f.Gen == SaveGen.E ? null : MainSave.Old(mainText), null);
         }
     }
 }
 
 namespace PhasmoLauncher
 {
-    /// <summary>«Изменить»: level, prestige and money of a version's save, within the version's limits.</summary>
+    /// <summary>Limits of the «Свой» template: level, prestige and money a version accepts.</summary>
     public static class SaveEdit
     {
         /// <summary>Highest values the edit window accepts for a version.</summary>
@@ -364,85 +414,6 @@ namespace PhasmoLauncher
             if (g == SaveGen.E && (prestige < 0 || prestige > maxP)) return "Престиж: от 0 до " + maxP.ToString(CultureInfo.InvariantCulture) + ".";
             if (money < 0 || money > int.MaxValue) return "Деньги: от 0 до " + int.MaxValue.ToString("#,0", CultureInfo.GetCultureInfo("ru-RU")) + ".";
             return null;
-        }
-
-        /// <summary>
-        /// Never changes the save itself: the numbers go into a new copy «Копия «X»», which becomes the selected save
-        /// (the owner's rule, 13.12: an edit must not overwrite a save). The same numbers change nothing.
-        /// Returns the id of the save that has the numbers.
-        /// </summary>
-        public static string Apply(SaveLayout L, GameVersion v, string buildDir, string slotId, long level, long prestige, long money)
-        {
-            BuildFacts f = SaveAdapter.Detect(buildDir);
-            if (f == null || f.Gen == SaveGen.Unknown) throw new IOException("Не удалось определить формат сейва версии " + v.Name + ".");
-            string why = Check(v, f.Gen, level, prestige, money);
-            if (why != null) throw new ArgumentException(why);
-            return Slots.Exclusive(L, delegate
-            {
-                SaveSlot s = Slots.Find(L, v.Name, slotId);
-                if (s == null) throw new IOException("Сейва больше нет.");
-                string path = Path.Combine(s.GameDir, SaveAdapter.FileOf(f.Gen));
-                string text = Compose(path, f.Gen, level, prestige, money);
-                if (File.Exists(path) && Decoded(path, f.Gen) == text) return s.Id;   // the same numbers: nothing to do
-                // the original stays as it was: the numbers go into a new copy, which becomes the selected save
-                SaveSlot copy = Slots.CreateCopy(L, v.Name, s.Id, true);
-                Log.Write("Изменить «" + s.Name + "»: новые цифры записаны в копию «" + copy.Name + "», оригинал не тронут");
-                Write(copy, f, level, prestige, money);
-                return copy.Id;
-            });
-        }
-
-        static string Decoded(string path, SaveGen g)
-        {
-            try { return SaveAdapter.Decode(g, File.ReadAllBytes(path)); }
-            catch (InvalidDataException) { return null; }
-        }
-
-        /// <summary>The save's text with the new numbers (the file as it is, or an empty save).</summary>
-        static string Compose(string path, SaveGen g, long level, long prestige, long money)
-        {
-            string text = File.Exists(path) ? SaveAdapter.Decode(g, File.ReadAllBytes(path)) : (g == SaveGen.B ? "{\"StringData\":[],\"IntData\":[],\"FloatData\":[],\"BoolData\":[]}" : "{\n}");
-            if (g == SaveGen.B)
-            {
-                BText b = new BText(text);
-                b.SetInt("myTotalExp", level * 100, true);
-                b.SetInt("PlayersMoney", money, true);
-                text = b.Text;
-            }
-            else
-            {
-                Es3Text t = new Es3Text(text);
-                switch (g)
-                {
-                    case SaveGen.C:
-                        t.SetInt("myTotalExp", level * 100, true);
-                        break;
-                    case SaveGen.D:
-                        SaveKinds.SetLevelD(t, level);
-                        break;
-                    default:
-                        long old = t.GetInt("NewLevel") ?? 0;
-                        t.SetInt("NewLevel", level, true);
-                        if (old != level) t.SetInt("Experience", 0, false);   // experience belongs to the old level
-                        t.SetInt("Prestige", prestige, true);
-                        long? pi = t.GetInt("PrestigeIndex");
-                        if (pi.HasValue && pi.Value > prestige) t.SetInt("PrestigeIndex", prestige, false);
-                        break;
-                }
-                t.SetInt("PlayersMoney", money, true);
-                text = t.Text;
-            }
-            return text;
-        }
-
-        static void Write(SaveSlot s, BuildFacts f, long level, long prestige, long money)
-        {
-            SaveGen g = f.Gen;
-            string path = Path.Combine(s.GameDir, SaveAdapter.FileOf(g));
-            string text = Compose(path, g, level, prestige, money);
-            Directory.CreateDirectory(s.GameDir);
-            if (SaveAdapter.WriteFile(path, g, text, Path.Combine(s.Dir, "edit-backup")))
-                Log.Write("Сейв «" + s.Name + "» изменён: ур. " + level + (g == SaveGen.E ? ", престиж " + prestige : "") + ", деньги " + money);
         }
     }
 }

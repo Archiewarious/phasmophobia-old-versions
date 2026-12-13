@@ -132,12 +132,11 @@ namespace PhasmoLauncher
             }
             else if (downloaded && g != SaveGen.Unknown)
             {
-                bool hasOld = g != SaveGen.E && MainOld() != null;
-                string kind = SaveKinds.Suggested(g, hasOld);
+                string kind = SaveKinds.First(MineOk(v));
                 string d = SaveKinds.Describe(kind, g, MainOld(), MainProgress());
-                save = SaveKinds.Title(kind).ToLowerInvariant() + (d.Length > 0 ? " · " + d : "");
+                save = "«" + SaveKinds.Title(kind) + "»" + (d.Length > 0 ? " · " + d : "");
             }
-            else save = g == SaveGen.E ? "мой прогресс из актуальной" : "выберете при первом запуске";
+            else save = "«Мой сейв», если есть свой, иначе «0 (бомж)»";
             string online = OnlineStatus.Line(OnlineStatus.Best(v.Name, onlineOwn, onlineRepo));
             return new[] { level, save, online };
         }

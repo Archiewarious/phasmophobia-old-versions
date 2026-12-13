@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -57,6 +57,7 @@ namespace PhasmoLauncher
         readonly List<string> order = new List<string>();   // visible list rows, for the arrow keys
         string doneVersion;          // this version's session has just ended
         string doneSlot;             // ...on this save (folder)
+        bool doneKept;               // ...a new «Мой сейв + прогресс» made from the game on «Мой сейв»
         string finishedVersion, finishedDir;                // a download has just finished
 
         enum Over { None, SaveChoice, Settings, Delete, Saves, Edit, Report, Backups }
@@ -1148,6 +1149,7 @@ namespace PhasmoLauncher
             slotsError = null;
             editVersion = null;
             editSlot = editError = null;
+            PlaceEditBoxes();
             reportRect = RectangleF.Empty;
             PlaceSearch();
             Invalidate();
@@ -1281,7 +1283,16 @@ namespace PhasmoLauncher
             {
                 doneVersion = ended;
                 SaveSlot ds = endedSlot != null ? SlotById(ended, endedSlot) : CurrentSlot(ended);
+                bool kept = false;
+                if (ds != null && ds.IsMine)
+                {
+                    // the game went into a new «Мой сейв + прогресс»
+                    SessionRecord r = SessionRecord.Load(layout);
+                    string kid;
+                    if (r != null && r.Extra.TryGetValue("kept", out kid) && SlotById(ended, kid) != null) { ds = SlotById(ended, kid); kept = true; }
+                }
                 doneSlot = ds == null ? null : ds.Id;
+                doneKept = kept;
             }
             doneCloudBack = sessionCloudBack;
             ReloadOnline();
@@ -1349,12 +1360,13 @@ namespace PhasmoLauncher
             return n + " " + w;
         }
 
-        /// <summary>"Сменить или сохранить": opens the "Сейвы этой версии" dialog.</summary>
+        /// <summary>"Сменить": opens the "Сейвы этой версии" dialog (with «Мой сейв» once it can be built).</summary>
         void OpenSlots(GameVersion v)
         {
             if (v == null) return;
             if (!readOnly && (sessionVersion != null || Session.IsRunning())) { Ask.Info(this, "Сейчас идёт игра: сейвы можно менять после неё."); return; }
             ResetSlots();
+            EnsureMine(v);
             SaveSlot cur = CurrentSlot(v.Name);
             slotsVersion = v;
             slotsPick = cur == null ? null : cur.Id;
@@ -1429,7 +1441,7 @@ namespace PhasmoLauncher
         void BeginRename(string id)
         {
             SaveSlot s = slotsVersion == null ? null : SlotById(slotsVersion.Name, id);
-            if (s == null) return;
+            if (s == null || s.IsMine) return;
             if (slotsEdit == null)
             {
                 slotsEdit = new TextBox();
@@ -1533,6 +1545,31 @@ namespace PhasmoLauncher
             }
             slotCache[version] = all;
             slotCurrent[version] = all.Count > 0 ? all[0].Id : null;
+        }
+
+        /// <summary>Preview: «Мой сейв» first and a «Мой сейв + прогресс» after the other saves.</summary>
+        void PreviewMine(string version)
+        {
+            List<SaveSlot> all = slotCache[version];
+            SaveSlot m = new SaveSlot();
+            m.Version = version;
+            m.Id = "2026-12-11 05-10 Мой сейв";
+            m.Dir = Path.Combine(layout.VersionDir(version), m.Id);
+            m.Name = "Мой сейв";
+            m.From = SaveKinds.Mine;
+            m.Created = "2026-12-11 05:10";
+            m.Played = "";
+            all.Insert(0, m);
+            SaveSlot p = new SaveSlot();
+            p.Version = version;
+            p.Id = "2026-12-11 07-02 Мой сейв + прогресс";
+            p.Dir = Path.Combine(layout.VersionDir(version), p.Id);
+            p.Name = "Мой сейв + прогресс";
+            p.From = SaveKinds.MinePlus;
+            p.Source = "Мой сейв";
+            p.Created = "2026-12-11 07:02";
+            p.Played = "2026-12-11 07:02";
+            all.Add(p);
         }
 
         /// <summary>Preview: a 0.8-like build (generation D) and the numbers of a save, without reading any file.</summary>
@@ -1950,7 +1987,16 @@ namespace PhasmoLauncher
                     finishedDir = Path.Combine(Path.Combine(SelectedRoot ?? "D:\\Games\\PhasmoLauncher", "builds"), version);
                     break;
                 case "play-ask": PreviewSlots(version, 0); PreviewSave(version); Select(version, true); FirstRun(v); break;
-                case "edit": PreviewSlots(version, 1); PreviewSave(version); Select(version, true); OpenEdit(v, SlotById(version, "2026-12-11 05-16 Сейв 1")); break;
+                case "edit":
+                case "edit-custom":
+                    PreviewSlots(version, 3);
+                    PreviewMine(version);
+                    PreviewSave(version);
+                    Select(version, true);
+                    OpenSlots(v);
+                    OpenCreate(v);
+                    if (screen == "edit-custom") editSlot = SaveKinds.Custom;
+                    break;
                 case "playing": Select(version, true); sessionVersion = version; sessionSlot = "2026-12-11 05-16 Сейв 1"; break;
                 case "played":
                 case "played-problem":
@@ -1977,6 +2023,7 @@ namespace PhasmoLauncher
                     break;
                 case "saves":
                     PreviewSlots(version, 3);
+                    PreviewMine(version);
                     PreviewSave(version);
                     Select(version, true);
                     OpenSlots(v);
