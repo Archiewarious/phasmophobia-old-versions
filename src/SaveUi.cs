@@ -13,7 +13,7 @@ namespace PhasmoLauncher
     {
         // what each downloaded build knows (Detect, background, cached in build.ini)
         readonly Dictionary<string, BuildFacts> facts = new Dictionary<string, BuildFacts>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<string, KeyValuePair<DateTime, SaveProgress>> progressCache = new Dictionary<string, KeyValuePair<DateTime, SaveProgress>>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, KeyValuePair<string, SaveProgress>> progressCache = new Dictionary<string, KeyValuePair<string, SaveProgress>>(StringComparer.OrdinalIgnoreCase);
         SaveProgress previewProgress;  // preview mode: numbers for the save row
         SessionRecord previewRecord;   // preview mode: last-session.ini
         OldProgress previewOld;
@@ -27,8 +27,10 @@ namespace PhasmoLauncher
         GameVersion editVersion;
         string editSlot;               // kind picked: SaveKinds.Standard / NewGame / Custom
         string editError;
-        readonly TextBox[] editBox = new TextBox[3];
-        readonly RectangleF[] editRect = new RectangleF[3];
+        readonly TextBox[] editBox = new TextBox[4];      // level, prestige, money, name
+        readonly RectangleF[] editRect = new RectangleF[4];
+        const int NameBox = 3;
+        bool nameAuto = true, nameSetting;                 // the name follows the template until the user types one
 
         /// <summary>Detect for every downloaded build, in the scan thread (the first read of a build takes ~0.5 s, then build.ini).</summary>
         static Dictionary<string, BuildFacts> DetectAll(List<BuildInfo> list)
@@ -67,7 +69,7 @@ namespace PhasmoLauncher
             return f != null ? f.Gen : v == null ? SaveGen.E : Catalog.GenGuess(v);
         }
 
-        /// <summary>Progress in a game folder, re-read only when the file changes.</summary>
+        /// <summary>Progress in a game folder, re-read only when the file's size or time changes.</summary>
         SaveProgress ProgressIn(string gameDir, SaveGen g)
         {
             if (readOnly) return previewProgress;
@@ -76,12 +78,13 @@ namespace PhasmoLauncher
             string p = Path.Combine(gameDir, name);
             try
             {
-                if (!File.Exists(p)) return null;
-                DateTime t = File.GetLastWriteTimeUtc(p);
-                KeyValuePair<DateTime, SaveProgress> c;
-                if (progressCache.TryGetValue(p, out c) && c.Key == t) return c.Value;
+                FileInfo fi = new FileInfo(p);
+                if (!fi.Exists) return null;
+                string key = fi.LastWriteTimeUtc.Ticks + ":" + fi.Length;
+                KeyValuePair<string, SaveProgress> c;
+                if (progressCache.TryGetValue(p, out c) && c.Key == key) return c.Value;
                 SaveProgress r = SaveAdapter.ReadProgress(gameDir, g);
-                progressCache[p] = new KeyValuePair<DateTime, SaveProgress>(t, r);
+                progressCache[p] = new KeyValuePair<string, SaveProgress>(key, r);
                 return r;
             }
             catch (Exception) { return null; }
@@ -89,10 +92,24 @@ namespace PhasmoLauncher
 
         SaveProgress MainProgress() { return ProgressIn(layout.LiveDir, SaveGen.E); }
 
+        string mainOldKey;
+        OldProgress mainOld;
+
+        /// <summary>Pre-prestige progress of the main save, decrypted again only when the file's size or time changes.</summary>
         OldProgress MainOld()
         {
             if (readOnly) return previewOld;
-            try { return MainSave.Old(MainSave.Text(layout)); }
+            try
+            {
+                FileInfo fi = new FileInfo(MainSave.FilePath(layout));
+                string key = fi.Exists ? fi.LastWriteTimeUtc.Ticks + ":" + fi.Length : "";
+                if (key != mainOldKey)
+                {
+                    mainOld = fi.Exists ? MainSave.Old(MainSave.Text(layout)) : null;
+                    mainOldKey = key;
+                }
+                return mainOld;
+            }
             catch (Exception) { return null; }
         }
 
@@ -118,8 +135,8 @@ namespace PhasmoLauncher
         {
             SaveGen g = GenOf(v);
             if (readOnly) return g != SaveGen.Unknown && (g == SaveGen.E || previewOld != null);
-            try { return SaveKinds.MineAvailable(g, MainSave.Text(layout)); }
-            catch (Exception) { return false; }
+            if (g == SaveGen.Unknown) return false;
+            return g == SaveGen.E ? File.Exists(MainSave.FilePath(layout)) : MainOld() != null;
         }
 
         /// <summary>First run of a version: «Мой сейв» if it can be built, otherwise «0 (бомж)»; asks only if the format is unknown.</summary>
@@ -264,7 +281,9 @@ namespace PhasmoLauncher
             editSlot = SaveKinds.Standard;
             editError = null;
             EnsureEditBoxes();
+            nameAuto = true;
             CreateFromMine();
+            AutoName();
             editError = null;
             modal = Over.Edit;
             PlaceSearch();
@@ -293,17 +312,27 @@ namespace PhasmoLauncher
 
         void EnsureEditBoxes()
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < editBox.Length; i++)
             {
                 if (editBox[i] != null) continue;
                 TextBox t = new TextBox();
                 t.BorderStyle = BorderStyle.None;
                 t.BackColor = Th.Bg;
                 t.ForeColor = Th.Text;
-                t.Font = Th.F(Face.Mono, 15 * k, 600);
-                t.MaxLength = 10;
                 t.Visible = false;
-                t.KeyPress += delegate (object o, KeyPressEventArgs e) { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
+                if (i == NameBox)
+                {
+                    t.Font = Th.F(Face.Body, 15 * k, 600);
+                    t.MaxLength = Slots.NameMax;
+                    t.TextChanged += delegate { if (!nameSetting) nameAuto = false; };
+                }
+                else
+                {
+                    t.Font = Th.F(Face.Mono, 15 * k, 600);
+                    t.MaxLength = 10;
+                    t.KeyPress += delegate (object o, KeyPressEventArgs e) { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
+                    if (i == 0) t.TextChanged += delegate { AutoName(); };
+                }
                 t.KeyDown += delegate (object o, KeyEventArgs e)
                 {
                     if (e.KeyCode == Keys.Enter) { CreateSave(); e.Handled = e.SuppressKeyPress = true; }
@@ -316,7 +345,7 @@ namespace PhasmoLauncher
 
         void PlaceEditBoxes()
         {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < editBox.Length; i++)
             {
                 TextBox t = editBox[i];
                 if (t == null) continue;
@@ -326,7 +355,11 @@ namespace PhasmoLauncher
                     int hh = t.PreferredHeight;
                     Rectangle want = new Rectangle(S(editRect[i].X), S(editRect[i].Y + editRect[i].Height / 2) - hh / 2, S(editRect[i].Width), hh);
                     if (t.Bounds != want) t.Bounds = want;
-                    if (!t.Visible) { t.Visible = true; if (i == 0) { t.Focus(); t.SelectAll(); } }
+                    if (!t.Visible)
+                    {
+                        t.Visible = true;
+                        if (i == 0 || (i == NameBox && editRect[0].Width == 0)) { t.Focus(); t.SelectAll(); }
+                    }
                 }
                 else if (t.Visible) t.Visible = false;
             }
@@ -335,6 +368,18 @@ namespace PhasmoLauncher
         static bool Num(TextBox t, out long v)
         {
             return long.TryParse((t.Text ?? "").Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out v);
+        }
+
+        /// <summary>The new save's name while the user hasn't typed one: «666 (не бомж)», «0 (бомж)», «Свой 333».</summary>
+        void AutoName()
+        {
+            if (!nameAuto || editBox[NameBox] == null || editVersion == null) return;
+            string n = SaveKinds.Title(editSlot);
+            if (editSlot == SaveKinds.Custom && editBox[0] != null && editBox[0].Text.Trim().Length > 0) n += " " + editBox[0].Text.Trim();
+            nameSetting = true;
+            editBox[NameBox].Text = n;
+            nameSetting = false;
+            Invalidate();
         }
 
         /// <summary>«Свой»: the fields get the numbers of «Мой сейв» (the main save within the version's limits).</summary>
@@ -389,7 +434,7 @@ namespace PhasmoLauncher
             if (b == null) { editError = "Версия не скачана."; Invalidate(); return; }
             try
             {
-                SaveSlot s = Slots.CreateKind(layout, v, kind, b.Dir, false, n);
+                SaveSlot s = Slots.CreateKind(layout, v, kind, b.Dir, false, n, editBox[NameBox].Text);
                 ResetSlots();
                 progressCache.Clear();
                 slotsPick = s.Id;
@@ -419,7 +464,7 @@ namespace PhasmoLauncher
             float dw = Math.Min(640, w - 40), iw = dw - 64;
             float nh = c.ParaH(note, hf, iw, 19.5f);
             int rows = hasP ? 3 : 2;
-            float fieldsH = custom ? 18 + rows * 52 + 8 + 40 : 0;
+            float fieldsH = (custom ? 18 + rows * 52 - 12 : 0) + 18 + 40;
             float listH = SaveKinds.Templates.Length * RowH + (SaveKinds.Templates.Length - 1) * Gap;
             float dh = 32 + 16 + 18 + 36 + 22 + listH + fieldsH + 18 + nh + (editError != null ? 8 + 20 : 0) + 18 + 48 + 32;
             RectangleF d = Dialog(c, w, h, dh, dw);
@@ -440,7 +485,7 @@ namespace PhasmoLauncher
                 float tx = cx + 9 + 14;
                 c.Fit(SaveKinds.Title(kind), tf, Th.Text, tx, y + 21, iw - (tx - x) - 16);
                 c.Fit(SaveKinds.Describe(kind, g, null, null), of, Th.Text2, tx, y + 43, iw - (tx - x) - 16);
-                AddHot(o, id, delegate { editSlot = k2; editError = null; Invalidate(); });
+                AddHot(o, id, delegate { editSlot = k2; editError = null; AutoName(); Invalidate(); });
                 y += RowH + Gap;
             }
             y -= Gap;
@@ -462,13 +507,20 @@ namespace PhasmoLauncher
                     c.Box(box, Th.Bg, Th.Line2, 8);
                     editRect[i] = new RectangleF(box.X + 12, box.Y, box.Width - 24, box.Height);
                     c.Text(hints[i], hf, Th.Text2, box.Right + 14, y + 20);
+                    // beside money: the window fits 720 px with the name field
+                    if (i == 2) BtnRight(c, "create:mine", x + iw, y, 40, "Взять из «Мой сейв»", Kind.Ghost, Ico.None, CreateFromMine);
                     y += 52;
                 }
-                y += 8;
-                BtnLeft(c, "create:mine", x, y, 40, "Взять из «Мой сейв»", Kind.Ghost, Ico.None, CreateFromMine);
-                y += 40;
+                y -= 12;
             }
             else for (int i = 0; i < 3; i++) editRect[i] = RectangleF.Empty;
+            // the name, with a meaningful default
+            y += 18;
+            c.Text("Имя", lf, Th.Text, x, y + 20);
+            RectangleF nb = new RectangleF(x + 130, y, iw - 130, 40);
+            c.Box(nb, Th.Bg, Th.Line2, 8);
+            editRect[NameBox] = new RectangleF(nb.X + 12, nb.Y, nb.Width - 24, nb.Height);
+            y += 40;
             y += 18;
             c.Para(note, hf, Th.Text3, x, y, iw, 19.5f);
             y += nh;

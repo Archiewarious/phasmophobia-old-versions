@@ -1529,6 +1529,8 @@ namespace PhasmoLauncher
             {
                 if (!picked) LinkC(c, "slot:del:" + id, dl, cy, dt, Th.Err, Color.FromArgb(255, 0xF2, 0x84, 0x79), delegate { SlotDelete(id); });
                 cl = BtnRight(c, "slot:copy:" + id, dl - 16, y + (SlotRowH - 34) / 2, 34, "Копия", Kind.Ghost, Ico.None, delegate { SlotCopy(id); });
+                if (id != slotsRename)
+                    cl = BtnRight(c, "slot:ren:" + id, cl - 8, y + (SlotRowH - 34) / 2, 34, "Переименовать", Kind.Ghost, Ico.None, delegate { BeginRename(id); });
             }
 
             float tx = cx + 9 + 14, tw = cl - 16 - tx;
@@ -1541,7 +1543,8 @@ namespace PhasmoLauncher
             else
             {
                 c.Fit(s.Name, Th.F(Face.Body, 15, 600), Th.Text, tx, y + 20, tw);
-                c.Fit(s.When, Th.F(Face.Body, 13, 400), Th.Text2, tx, y + 41, tw);
+                string nums = slotsVersion != null ? SlotNumbers(slotsVersion, s) : "";
+                c.Fit((nums.Length > 0 ? nums + " · " : "") + s.When, Th.F(Face.Body, 13, 400), Th.Text2, tx, y + 41, tw);
             }
         }
 

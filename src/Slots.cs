@@ -276,7 +276,7 @@ namespace PhasmoLauncher
         {
             get
             {
-                if (IsMine) return "оригинал: собирается из основного перед каждым запуском";
+                if (IsMine) return "оригинал, из основного перед каждым запуском";
                 if (!string.IsNullOrEmpty(Played)) return "играли " + Show(Played);
                 switch (From)
                 {
@@ -602,6 +602,12 @@ namespace PhasmoLauncher
 
         public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select, SaveProgress numbers)
         {
+            return CreateKind(L, v, kind, buildDir, select, numbers, null);
+        }
+
+        /// <summary>name: the user's name for a template save; null or blank: the kind's title. «Мой сейв» keeps its own.</summary>
+        public static SaveSlot CreateKind(SaveLayout L, GameVersion v, string kind, string buildDir, bool select, SaveProgress numbers, string name)
+        {
             return Exclusive(L, delegate
             {
                 BuildFacts f = SaveAdapter.Detect(buildDir);
@@ -631,9 +637,10 @@ namespace PhasmoLauncher
                     gameFrom = L.LiveDir;
                 }
                 else if ((f.Gen == SaveGen.D || f.Gen == SaveGen.E) && File.Exists(MainSave.FilePath(L))) gameFrom = L.LiveDir;
+                if (kind != SaveKinds.Mine) settings = SettingsCarry.FirstRun(L, v.Name);   // no terms and language questions on the first launch
                 List<SaveSlot> all = List(L, v.Name);
-                string name = UniqueName(all, SaveKinds.Title(kind), null);
-                return Build(L, v.Name, name, kind, null, gameFrom, settings, select, delegate (string game)
+                string title = UniqueName(all, (kind != SaveKinds.Mine ? CleanName(name) : null) ?? SaveKinds.Title(kind), null);
+                return Build(L, v.Name, title, kind, null, gameFrom, settings, select, delegate (string game)
                 {
                     SaveKinds.Fill(game, kind, f.Gen, f, old, numbers);
                     SaveFit.Fit(game, v, buildDir, f, null);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -48,11 +48,68 @@ namespace PhasmoLauncher
             return v != null && since != null && v.SortDate >= since.SortDate;
         }
 
+        /// <summary>
+        /// Answers to the game's first-run questions: terms (EULA), first session, photosensitivity warning, audio set up.
+        /// A save without them asks again (13.12.2026: «0 (бомж)» asked terms and language on its first launch).
+        /// </summary>
+        static readonly HashSet<string> FirstRunNames = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "EULA", "FirstSession", "PhotoSensitivityWarning", "AudioHasBeenSet",
+        };
+
+        static string BaseName(string valueName)
+        {
+            Match m = Hashed.Match(valueName ?? "");
+            return m.Success ? m.Groups["name"].Value : valueName;
+        }
+
+        /// <summary>
+        /// Settings for a new save of a template: only the first-run answers and the language, so the game doesn't ask again.
+        /// Taken from the last played save of the same version that has them (same language list), else from the main key;
+        /// language from the main key or «Мой сейв» only where LanguageFor says the list matches. null: nothing to take.
+        /// </summary>
+        public static RegData FirstRun(SaveLayout L, string version)
+        {
+            RegData from = null;
+            bool language = true;
+            SaveSlot best = null;
+            foreach (SaveSlot s in Slots.List(L, version))
+                if (s.HasSettings && (best == null || string.CompareOrdinal(s.Played ?? "", best.Played ?? "") > 0)) best = s;
+            if (best != null)
+            {
+                try { from = RegFile.Load(best.RegPath); } catch (IOException) { from = null; }
+                if (from != null && !from.Values.Exists(delegate (RegValueRaw v) { return v.Key.Length == 0 && BaseName(v.Name) == "EULA"; })) from = null;
+                // «Мой сейв» and its copies hold the main key's language, whose list may not match this version
+                if (from != null && (best.IsMine || best.From == SaveKinds.MinePlus)) language = LanguageFor(version);
+            }
+            if (from == null)
+            {
+                language = LanguageFor(version);
+                using (Microsoft.Win32.RegistryKey k = L.RegHive.OpenSubKey(L.RegParent + "\\" + L.RegName))
+                    if (k != null) from = RegFile.Read(k);
+            }
+            if (from == null) return null;
+            RegData r = new RegData();
+            r.Keys.Add("");
+            foreach (RegValueRaw v in from.Values)
+            {
+                if (v.Key.Length != 0) continue;
+                string n = BaseName(v.Name);
+                if (!FirstRunNames.Contains(n) && !(language && LanguageNames.Contains(n))) continue;
+                RegValueRaw c = new RegValueRaw();
+                c.Key = "";
+                c.Name = v.Name;
+                c.Type = v.Type;
+                c.Data = v.Data == null ? null : (byte[])v.Data.Clone();
+                r.Values.Add(c);
+            }
+            return r.Values.Count == 0 ? null : r;
+        }
+
         /// <summary>Whether a value of the game key is carried over (by its name without the _h hash).</summary>
         public static bool Carries(string valueName, bool language)
         {
-            Match m = Hashed.Match(valueName ?? "");
-            string name = m.Success ? m.Groups["name"].Value : valueName;
+            string name = BaseName(valueName);
             if (Names.Contains(name)) return true;
             if (name.StartsWith(RefreshPrefix, StringComparison.Ordinal)) return true;
             return language && LanguageNames.Contains(name);

@@ -1995,7 +1995,7 @@ namespace PhasmoLauncher
                     Select(version, true);
                     OpenSlots(v);
                     OpenCreate(v);
-                    if (screen == "edit-custom") editSlot = SaveKinds.Custom;
+                    if (screen == "edit-custom") { editSlot = SaveKinds.Custom; AutoName(); }
                     break;
                 case "playing": Select(version, true); sessionVersion = version; sessionSlot = "2026-12-11 05-16 Сейв 1"; break;
                 case "played":

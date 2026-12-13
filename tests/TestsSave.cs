@@ -454,6 +454,27 @@ static partial class Tests
         Check(ts.GetInt("Level") == 666 && ts.GetInt("PlayersMoney") == 666666 && ts.GetInt("LighterInventory") == 666 && ts.GetInt("TripodInventory") == 666
               && ts.GetInt("Prestige") == 0 && s.Name == "666 (не бомж)", "«666 (не бомж)»");
         Check(!s.HasSettings, "без чужих настроек");
+        // 13.12: a template save asked terms and language on its first launch: first-run answers go in, nothing else
+        SetMain(l, "EULA_h1", 3);
+        SetMain(l, "languageValue_h3", 9);
+        SetMain(l, "sensitivityValue_h1", 7);
+        SaveSlot fr = Slots.CreateKind(l, v08, SaveKinds.Standard, bd, false, null, "  ");
+        RegData frs = fr.HasSettings ? RegFile.Load(fr.RegPath) : null;
+        Check(frs != null && frs.Values.Count == 2 && frs.Values.Exists(delegate (RegValueRaw x) { return x.Name == "EULA_h1"; })
+              && frs.Values.Exists(delegate (RegValueRaw x) { return x.Name == "languageValue_h3"; }), "новый сейв: условия и язык из основного, без остальных настроек");
+        Check(fr.Name.StartsWith("666 (не бомж)"), "пустое имя — имя шаблона: " + fr.Name);
+        SaveSlot named = Slots.CreateKind(l, v08, SaveKinds.NewGame, bd, false, null, "Бомж для друзей");
+        Check(named.Name == "Бомж для друзей", "имя, заданное при создании");
+        Slots.Delete(l, v08.Name, fr.Id);
+        Slots.Delete(l, v08.Name, named.Id);
+        GameVersion v063f = Catalog.Find("0.6.3.1");
+        SaveSlot fr6 = Slots.CreateKind(l, v063f, SaveKinds.Standard, FakeBuild("fit-C0", true, new[] { "saveData.txt", "SaveFile.es3", "myTotalExp", "LighterInventory" }, new[] { "Spirit" }), false);
+        RegData fr6s = RegFile.Load(fr6.RegPath);
+        Check(fr6s.Values.Count == 1 && fr6s.Values[0].Name == "EULA_h1", "0.6.3.1: язык из основного не берётся (список не проверен)");
+        using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(l.RegParent + "\\" + l.RegName))
+        {
+            k.DeleteValue("EULA_h1"); k.DeleteValue("languageValue_h3"); k.DeleteValue("sensitivityValue_h1");
+        }
 
         SaveSlot n = Slots.CreateKind(l, v08, SaveKinds.NewGame, bd, false);
         Es3Text tn = ReadEs3(n.GameDir);
