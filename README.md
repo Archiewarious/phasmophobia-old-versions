@@ -1,4 +1,4 @@
-# Phasmophobia Old Versions Launcher: download and play old versions of Phasmophobia
+﻿# Phasmophobia Old Versions Launcher: download and play old versions of Phasmophobia
 
 **English** | [Русский](README.ru.md)
 
@@ -8,9 +8,9 @@ A launcher for anyone who wants to play an old version of Phasmophobia. It downl
 
 - A list of 53 Phasmophobia versions since 2020, with release dates and a short description of each.
 - One-click download of any version through Steam, to the drive you choose.
-- Every old version has its own saves, as many as you like: a new empty one, a copy of your main save, or a copy of another save.
+- Every old version has its own saves, as many as you like. "Мой сейв" is your progress from the main save, rebuilt before every launch; what you play on it is kept in "Мой сейв + прогресс". You can also create "666" (level 666, money and every item), "0" (a fresh start) or your own level and money.
 - Your main save and game settings are set aside before you play and restored when the game closes.
-- The first time you play a version, you choose its save: your own progress, a ready "666" save (level 666, money and every item), or a fresh start. Old versions get the progress they can read: prestige and levels they didn't have are cut before every launch.
+- The first time you play a version, it takes "Мой сейв" (or "0" if there is no main save). Old versions get the progress they can read: prestige and levels they didn't have are cut before every launch.
 - If you turn it on in Settings, statistics you earn in an old version (ghosts, photos, games played) are added to your main save. Sound, mouse and screen settings come from the current version.
 - If the game crashes or rejects the save, the launcher says so and prepares an error report with personal data removed.
 - The launcher updates itself from this page. Identical files of downloaded versions can be stored once (off by default, in Settings).

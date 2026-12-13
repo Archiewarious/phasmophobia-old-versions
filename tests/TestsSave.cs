@@ -471,6 +471,12 @@ static partial class Tests
         SaveSlot fr6 = Slots.CreateKind(l, v063f, SaveKinds.Standard, FakeBuild("fit-C0", true, new[] { "saveData.txt", "SaveFile.es3", "myTotalExp", "LighterInventory" }, new[] { "Spirit" }), false);
         RegData fr6s = RegFile.Load(fr6.RegPath);
         Check(fr6s.Values.Count == 1 && fr6s.Values[0].Name == "EULA_h1", "0.6.3.1: язык из основного не берётся (список не проверен)");
+        RegValueRaw lang6 = new RegValueRaw();
+        lang6.Key = ""; lang6.Name = "languageValue_h3"; lang6.Type = 4; lang6.Data = new byte[] { 2, 0, 0, 0 };
+        fr6s.Values.Add(lang6);
+        RegFile.Write(fr6s, fr6.RegPath, null);   // the game asked the language in that save
+        RegData fr6b = RegFile.Load(Slots.CreateKind(l, v063f, SaveKinds.NewGame, FakeBuild("fit-C0", true, new[] { "saveData.txt", "SaveFile.es3", "myTotalExp", "LighterInventory" }, new[] { "Spirit" }), false).RegPath);
+        Check(fr6b.Values.Exists(delegate (RegValueRaw x) { return x.Name == "languageValue_h3" && x.Data[0] == 2; }), "0.6.3.1: язык из сыгранного шаблона той же версии");
         using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(l.RegParent + "\\" + l.RegName))
         {
             k.DeleteValue("EULA_h1"); k.DeleteValue("languageValue_h3"); k.DeleteValue("sensitivityValue_h1");

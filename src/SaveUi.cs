@@ -549,7 +549,7 @@ namespace PhasmoLauncher
                      : ds.IsMine ? "Игра закрыта, сейв не изменился, копии нет."
                      : doneKept ? "Игра закрыта, прогресс записан в новый сейв «" + ds.Name + "», он выбран. Основной сейв не тронут."
                      : "Игра закрыта, прогресс записан в «" + ds.Name + "».";
-            SessionRecord r = readOnly ? previewRecord : SessionRecord.Load(layout);
+            SessionRecord r = readOnly ? previewRecord : EndedRecord();
             if (r != null && r.Version == v.Name)
             {
                 string problem;

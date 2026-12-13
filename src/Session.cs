@@ -78,7 +78,7 @@ namespace PhasmoLauncher
 
         /// <summary>
         /// --session &lt;version&gt; --build &lt;folder&gt; [--slot &lt;save&gt;] [--cloud-back]: direct mode.
-        /// Without --slot: the version's selected save; with no saves: "Сейв 1" (--save copy: a copy of the main save, as older windows asked).
+        /// Without --slot: the version's selected save; with no saves: see ResolveSlot (--save copy: older windows asked for a copy of the main save).
         /// </summary>
         public static int RunDirect(string[] args)
         {
@@ -280,7 +280,7 @@ namespace PhasmoLauncher
             if (migrated != null) Log.Write(migrated);
         }
 
-        /// <summary>Save to play: the given one, else the selected one, else a new "Сейв 1" (empty or a copy of the main save).</summary>
+        /// <summary>Save to play: the given one, else the selected one, else «Мой сейв» or «0 (бомж)»; "Сейв 1" only for an unknown save format.</summary>
         static string ResolveSlot(SaveLayout L, string version, string slot, bool copy, string buildDir)
         {
             if (!string.IsNullOrEmpty(slot))
@@ -294,7 +294,7 @@ namespace PhasmoLauncher
             GameVersion v = Catalog.Find(version);
             BuildFacts f = v != null && buildDir != null ? SaveAdapter.Detect(buildDir) : null;
             if (f != null && f.Gen != SaveGen.Unknown)
-                return Slots.CreateKind(L, v, SaveKinds.First(SaveKinds.MineAvailable(f.Gen, MainSave.Text(L))), buildDir, true).Id;
+                return Slots.CreateKind(L, v, SaveKinds.First(SaveKinds.MineAvailable(f.Gen, MainSave.TextOrNull(L))), buildDir, true).Id;
             SaveSlot s = copy ? Slots.CreateFromMain(L, version, "Сейв 1", true) : Slots.CreateEmpty(L, version, "Сейв 1", true);
             return s.Id;
         }
@@ -366,8 +366,13 @@ namespace PhasmoLauncher
                     rec.Extra["stats"] = "Статистика не перенесена в актуальную версию: " + ex.Message;
                 }
                 // a game on «Мой сейв» goes into a new «Мой сейв + прогресс»; «Мой сейв» itself is built again next time
-                SaveSlot kept = Slots.KeepMine(L, version, slotId);
-                if (kept != null) { rec.Extra["kept"] = kept.Id; rec.Extra["keptName"] = kept.Name; }
+                // a failure here doesn't fail the session either: pending stays, KeepAllMine makes the copy at the next start
+                try
+                {
+                    SaveSlot kept = Slots.KeepMine(L, version, slotId);
+                    if (kept != null) { rec.Extra["kept"] = kept.Id; rec.Extra["keptName"] = kept.Name; }
+                }
+                catch (Exception ex) { Log.Write("«Мой сейв + прогресс» отложен до следующего запуска: " + ex); }
                 AfterGame(L, rec, version, slotId);
                 rec.End("ok", null);
             }

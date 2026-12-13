@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace PhasmoLauncher
 {
     /// <summary>
-    /// Launcher updates (6б): the latest release tag from the Location of releases/latest (no API, no redirect followed),
+    /// Launcher updates (6б): the latest release tag from the Location of releases/latest (redirects followed by hand, the API as a fallback, 16.8),
     /// the update only by the button: download to .new, check against PhasmoLauncher.exe.sha256 of the release,
     /// running exe → .old, .new → exe, start it. .old is removed at the next start, or put back if the new one is missing.
     /// </summary>

@@ -612,7 +612,7 @@ namespace PhasmoLauncher
             {
                 BuildFacts f = SaveAdapter.Detect(buildDir);
                 if (f == null || f.Gen == SaveGen.Unknown) throw new IOException("Не удалось определить формат сейва версии " + v.Name + ".");
-                string mainText = MainSave.Text(L);
+                string mainText = kind == SaveKinds.Mine ? MainSave.Text(L) : MainSave.TextOrNull(L);
                 OldProgress old = f.Gen == SaveGen.E ? null : MainSave.Old(mainText);
                 if (kind == SaveKinds.Mine)
                 {
@@ -636,7 +636,7 @@ namespace PhasmoLauncher
                         if (k != null) settings = RegFile.Read(k);
                     gameFrom = L.LiveDir;
                 }
-                else if ((f.Gen == SaveGen.D || f.Gen == SaveGen.E) && File.Exists(MainSave.FilePath(L))) gameFrom = L.LiveDir;
+                else if ((f.Gen == SaveGen.D || f.Gen == SaveGen.E) && mainText != null) gameFrom = L.LiveDir;
                 if (kind != SaveKinds.Mine) settings = SettingsCarry.FirstRun(L, v.Name);   // no terms and language questions on the first launch
                 List<SaveSlot> all = List(L, v.Name);
                 string title = UniqueName(all, (kind != SaveKinds.Mine ? CleanName(name) : null) ?? SaveKinds.Title(kind), null);

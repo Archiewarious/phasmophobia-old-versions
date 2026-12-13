@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -88,6 +88,8 @@ namespace PhasmoLauncher
             {
                 Recover(L);
                 if (!File.Exists(zip)) throw new IOException("Резервной копии больше нет.");
+                // read before the new backup: its pruning keeps 10 copies and may delete the oldest one, this one
+                byte[] zipBytes = File.ReadAllBytes(zip);
                 string before = Backups.MaybeBackup(L, "перед возвратом");
 
                 // unpack next to the data, flush, check
@@ -96,7 +98,7 @@ namespace PhasmoLauncher
                 if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
                 Directory.CreateDirectory(tmp);
                 bool hasSave = false;
-                using (ZipArchive za = ZipFile(zip))
+                using (ZipArchive za = new ZipArchive(new MemoryStream(zipBytes), ZipArchiveMode.Read, false))
                 {
                     foreach (ZipArchiveEntry e in za.Entries)
                     {

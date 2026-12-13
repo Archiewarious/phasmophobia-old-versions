@@ -29,6 +29,18 @@ namespace PhasmoLauncher
             return File.Exists(p) ? Es3.Decrypt(File.ReadAllBytes(p)) : null;
         }
 
+        /// <summary>Text, or null when the file is missing, damaged or locked: templates and the first-run choice don't need it.</summary>
+        public static string TextOrNull(SaveLayout L)
+        {
+            try { return Text(L); }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException || ex is System.Security.Cryptography.CryptographicException)) throw;
+                Log.Write("Основной сейв не прочитан: " + ex.Message);
+                return null;
+            }
+        }
+
         /// <summary>Old pre-prestige progress in the main save, or null: no such keys or level 1 (started playing with prestige).</summary>
         public static OldProgress Old(string mainText)
         {

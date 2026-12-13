@@ -1107,6 +1107,7 @@ namespace PhasmoLauncher
         void PlayVersion(GameVersion v)
         {
             if (readOnly || v == null) return;
+            if (updating) { Ask.Info(this, "Идёт обновление лаунчера, подождите несколько секунд."); return; }
             if (sessionVersion != null || Session.IsRunning()) { Ask.Info(this, "Игра уже идёт."); return; }
             BuildInfo b = BuildFor(v);
             if (b == null) return;
@@ -1158,7 +1159,7 @@ namespace PhasmoLauncher
         void StartPlay(GameVersion v, string slot)
         {
             BuildInfo b = BuildFor(v);
-            if (b == null || readOnly) return;
+            if (b == null || readOnly || updating) return;
             try
             {
                 if (SteamModeActive)
@@ -1263,6 +1264,17 @@ namespace PhasmoLauncher
             t.Start();
         }
 
+        /// <summary>
+        /// The record of the session this window started, or null: an early refusal (another session, the game or the cloud on)
+        /// writes none, and the file left is the previous game's.
+        /// </summary>
+        SessionRecord EndedRecord()
+        {
+            SessionRecord r = SessionRecord.Load(layout);
+            if (r == null || sessionStartUtc == DateTime.MinValue) return r;
+            return r.Started.ToUniversalTime() >= sessionStartUtc.AddSeconds(-2) ? r : null;   // "started" is written to the second
+        }
+
         void SessionEnded()
         {
             string ended = sessionVersion, endedSlot = sessionSlot;
@@ -1287,7 +1299,7 @@ namespace PhasmoLauncher
                 if (ds != null && ds.IsMine)
                 {
                     // the game went into a new «Мой сейв + прогресс»
-                    SessionRecord r = SessionRecord.Load(layout);
+                    SessionRecord r = EndedRecord();
                     string kid;
                     if (r != null && r.Extra.TryGetValue("kept", out kid) && SlotById(ended, kid) != null) { ds = SlotById(ended, kid); kept = true; }
                 }

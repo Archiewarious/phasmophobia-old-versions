@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -21,7 +21,7 @@ namespace PhasmoLauncher
             public long Saved;
         }
 
-        /// <summary>The «Хранить одинаковые файлы один раз» checkbox, on by default.</summary>
+        /// <summary>The «Хранить одинаковые файлы один раз» checkbox, off by default.</summary>
         public static bool Enabled(Ini settings) { return settings.Get("settings", "dedup", "0") == "1"; }
 
         static IEnumerable<string> Files(string dir)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -37,7 +37,7 @@ namespace PhasmoLauncher
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        /// <summary>The «Переносить статистику в актуальную версию» checkbox, on by default.</summary>
+        /// <summary>The «Переносить статистику в актуальную версию» checkbox, off by default.</summary>
         public static bool Enabled(SaveLayout L)
         {
             return Ini.Load(Path.Combine(L.DataDir, "settings.ini")).Get("settings", "statsSync", "0") == "1";

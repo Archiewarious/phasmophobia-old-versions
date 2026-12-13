@@ -65,22 +65,27 @@ namespace PhasmoLauncher
 
         /// <summary>
         /// Settings for a new save of a template: only the first-run answers and the language, so the game doesn't ask again.
-        /// Taken from the last played save of the same version that has them (same language list), else from the main key;
-        /// language from the main key or «Мой сейв» only where LanguageFor says the list matches. null: nothing to take.
+        /// Taken from the last played save of the same version that has them, else from the main key. The language
+        /// only where LanguageFor says the list matches, or from a template save of this version (the game asked there). null: nothing.
         /// </summary>
         public static RegData FirstRun(SaveLayout L, string version)
         {
             RegData from = null;
             bool language = true;
-            SaveSlot best = null;
-            foreach (SaveSlot s in Slots.List(L, version))
-                if (s.HasSettings && (best == null || string.CompareOrdinal(s.Played ?? "", best.Played ?? "") > 0)) best = s;
-            if (best != null)
+            // the last played save of this version that answered the terms
+            List<SaveSlot> slots = Slots.List(L, version);
+            slots.Sort(delegate (SaveSlot a, SaveSlot b) { return string.CompareOrdinal(b.Played ?? "", a.Played ?? ""); });
+            foreach (SaveSlot s in slots)
             {
-                try { from = RegFile.Load(best.RegPath); } catch (IOException) { from = null; }
-                if (from != null && !from.Values.Exists(delegate (RegValueRaw v) { return v.Key.Length == 0 && BaseName(v.Name) == "EULA"; })) from = null;
-                // «Мой сейв» and its copies hold the main key's language, whose list may not match this version
-                if (from != null && (best.IsMine || best.From == SaveKinds.MinePlus)) language = LanguageFor(version);
+                if (!s.HasSettings) continue;
+                RegData d;
+                try { d = RegFile.Load(s.RegPath); } catch (IOException) { continue; }
+                if (!d.Values.Exists(delegate (RegValueRaw v) { return v.Key.Length == 0 && BaseName(v.Name) == "EULA"; })) continue;
+                from = d;
+                // the language is the version's own only in a template save (it got it the same way) or after the game asked;
+                // saves made from the main key hold the current version's language index
+                language = LanguageFor(version) || Array.IndexOf(SaveKinds.Templates, s.From) >= 0;
+                break;
             }
             if (from == null)
             {

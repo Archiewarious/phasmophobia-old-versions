@@ -240,7 +240,7 @@ The lock covers all versions at once: one rule is easier to verify.
 |---|---|
 | New empty | `.new-<id>\`: empty `game\`, `slot.ini` («Сейв N»), no `registry.txt` → rename to `<id>` → `version.ini current=<id>` |
 | Copy of main | `.new-<id>\game\` ← the live folder's files except `Player*.log` (about 0.7 MB, mostly card PNGs); `registry.txt` ← the live key (read only); `slot.ini` → verify → rename |
-| Copy of save "X", including "Save a copy of this save" after a game | the same from `X\game` and `X\registry.txt`, named «Копия «X»» |
+| Copy of save "X" | the same from `X\game` and `X\registry.txt`, named «Копия «X»» |
 | Rename | the new name goes into `slot.ini` (`AtomicWrite`), then the folder is renamed in one step to `<same date> <new name>`. For the selected save, `version.ini` first gets `current=<new folder>` and `previous=<old folder>`, so an interrupted rename leaves the same save selected; afterwards only `current` remains. If the new name maps to the same folder (case or replaced characters only), the folder does not move. Names are 1–40 characters with no control characters; an empty name is rejected, and a name already used in this version gets ` (2)` |
 | Select | `version.ini current=<id>` (`AtomicWrite`) on «Готово» or «Играть на этом сейве» |
 | Delete (any but the selected one) | the whole save folder goes to the Windows Recycle Bin (`SHFileOperation`, `FOF_ALLOWUNDO`, no dialogs) |
@@ -419,7 +419,7 @@ The window is a shell over the core: saves, sessions, downloads and the cloud wo
    - the save row above Play («Сейв: <name> · играли <when>») with a «Сменить» button that opens the "Saves of this version" dialog (section 5.6), and in it «Создать сохранение» (section 16.2);
    - during a session: a blinking "Playing" dot and three steps (save set aside ✓, game ●, back after exit ○);
    - under Play, the cloud-back checkbox with a caption (section 8); above the version number, "Open folder" and "Delete version" links (section 6);
-   - after a session: "Your save is in place", which save the progress went to, "Save a copy of this save", and "Play again" with the same checkbox, until another version is selected. If the checkbox was on, a cloud-back panel: in progress / turned on, with the conflict hint / not turned on and why;
+   - after a session: "Your save is in place", which save the progress went to, and "Play again" with the same checkbox, until another version is selected. If the checkbox was on, a cloud-back panel: in progress / turned on, with the conflict hint / not turned on and why;
    - deleting: "Delete X?" with the saves checkbox → "Deleting…" progress → "Version deleted" and "Download again".
 5. Settings (a dialog over the library): the download drive, Steam Cloud for the game (state and Turn off/Turn on), the optional through-Steam launch (overlay, invites) with its instructions and check. At the bottom: "Open data folder" (`LocalLow\PhasmoLauncher` in Explorer, created if missing), links to the backups folder and `log.txt`, a one-line caption on what that folder holds, and "Run first-time setup again" to the left of Close (so the dialog fits at the smallest window height). There is no portable mode; data always lives in LocalLow.
 

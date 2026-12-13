@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -154,7 +154,7 @@ namespace PhasmoLauncher
             try
             {
                 string json = Encoding.UTF8.GetString(Updater.Get(StatusUrl, timeoutMs, 256 * 1024));
-                if (Parse(json).Count > 0 || json.Contains("\"versions\""))
+                if (Parse(json).Count > 0)
                 {
                     Directory.CreateDirectory(dataDir);
                     FileUtil.AtomicWrite(Path.Combine(dataDir, CacheFile), json);
