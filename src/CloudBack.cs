@@ -109,6 +109,22 @@ namespace PhasmoLauncher
                     Log.Write("Облако: включено, Steam запускается");
                     Write(L, version, "done", "Облако Steam снова включено.");
                 }
+                catch (SteamStartException ex)
+                {
+                    Log.Write("Облако: " + ex);
+                    if (ex.SteamClosed && ex.CloudWritten)
+                    {
+                        // the cloud is on in Steam's settings, only Steam itself is down: the user must start it
+                        Write(L, version, "nosteam", ex.Message);
+                        Notify("Облако Steam для Phasmophobia включено, но " + char.ToLower(ex.Message[0]) + ex.Message.Substring(1));
+                    }
+                    else
+                    {
+                        Write(L, version, "failed", ex.Message);
+                        Notify("Не получилось включить облако Steam: " + ex.Message +
+                               "\n\nВключите его вручную: Библиотека Steam → Phasmophobia → Свойства → Общие → Steam Cloud.");
+                    }
+                }
                 catch (Exception ex)
                 {
                     Log.Write("Облако: " + ex);

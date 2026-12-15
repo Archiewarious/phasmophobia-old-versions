@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -292,12 +293,71 @@ namespace PhasmoLauncher
             catch { return false; }
         }
 
+        /// <summary>
+        /// Starts a program through the Windows shell (verb null or "runas"). Tests replace it; it throws Win32Exception like Process.Start.
+        /// </summary>
+        public static Action<string, string, string> Starter = delegate (string exe, string args, string verb)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args ?? "");
+            psi.UseShellExecute = true;
+            psi.WorkingDirectory = System.IO.Path.GetDirectoryName(exe);
+            if (verb != null) psi.Verb = verb;
+            using (Process.Start(psi)) { }
+        };
+
+        const int ErrorElevationRequired = 740, ErrorCancelled = 1223;
+        const string AdminHint = " Лучше запускать Steam без прав администратора: в свойствах steam.exe → «Совместимость» снимите галочку «Запускать эту программу от имени администратора». Тогда программа сможет перезапускать Steam сама.";
+
+        /// <summary>
+        /// Starts steam.exe through the shell, so a «run as administrator» flag on it brings up Windows' UAC prompt instead of
+        /// failing with "requires elevation" (0.2.0 started it directly and Steam stayed closed). If the shell still asks for
+        /// elevation, it is asked once more with runas. Throws SteamStartException with a message for the user.
+        /// </summary>
         public static void StartSteam(string steamExe, string args)
         {
-            ProcessStartInfo psi = new ProcessStartInfo(steamExe, args ?? "");
-            psi.UseShellExecute = false;
-            psi.WorkingDirectory = System.IO.Path.GetDirectoryName(steamExe);
-            using (Process.Start(psi)) { }
+            bool shutdown = args != null && args.IndexOf("-shutdown", StringComparison.OrdinalIgnoreCase) >= 0;
+            try { Starter(steamExe, args, null); return; }
+            catch (Win32Exception ex)
+            {
+                if (ex.NativeErrorCode != ErrorElevationRequired) throw StartError(ex, shutdown);
+                Log.Write("Steam просит права администратора — запускаю через runas" + (shutdown ? " (-shutdown)" : ""));
+            }
+            try { Starter(steamExe, args, "runas"); }
+            catch (Win32Exception ex) { throw StartError(ex, shutdown); }
+        }
+
+        static SteamStartException StartError(Win32Exception ex, bool shutdown)
+        {
+            Log.Write("Steam " + (shutdown ? "-shutdown" : "запуск") + ": " + ex.NativeErrorCode + " " + ex.Message);
+            string what = shutdown ? "закрыть Steam" : "запустить Steam";
+            string text = ex.NativeErrorCode == ErrorCancelled || ex.NativeErrorCode == ErrorElevationRequired
+                ? "Steam запускается с правами администратора, а разрешение Windows не дано, поэтому " + what + " не получилось." + AdminHint
+                : "Не получилось " + what + ": " + ex.Message + ".";
+            return new SteamStartException(text, ex);
+        }
+
+        /// <summary>Whether steam.exe carries Windows' «run as administrator» compatibility flag (current user or all users).</summary>
+        public static bool RunsAsAdmin(string steamExe)
+        {
+            const string layers = "Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers";
+            foreach (RegistryKey hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                try
+                {
+                    using (RegistryKey k = hive.OpenSubKey(layers))
+                    {
+                        if (k == null) continue;
+                        foreach (string name in k.GetValueNames())
+                        {
+                            if (!FileUtil.SamePath(name, steamExe)) continue;
+                            string v = k.GetValue(name) as string;
+                            if (v != null && v.IndexOf("RUNASADMIN", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                        }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return false;
         }
 
         public static void OpenUrl(string url)
@@ -328,18 +388,27 @@ namespace PhasmoLauncher
         /// </summary>
         public static SteamStart SetCloudWithRestart(string dataDir, bool enabled, Action<string> progress)
         {
-            SteamEnv env = Detect();
+            return SetCloudWithRestart(dataDir, enabled, progress, Detect(), SteamRunning);
+        }
+
+        /// <summary>
+        /// The same with Steam's facts and the "is Steam running?" check given (tests). If -shutdown is refused, Steam keeps running
+        /// and nothing is changed. If Steam was closed but doesn't start again, SteamStartException says so (SteamClosed, CloudWritten).
+        /// </summary>
+        public static SteamStart SetCloudWithRestart(string dataDir, bool enabled, Action<string> progress, SteamEnv env, Func<bool> running)
+        {
             if (env.SteamPath == null) throw new IOException("Steam не найден.");
             if (env.CloudConfigPath == null || env.AccountId == 0)
                 throw new IOException("Не удалось определить аккаунт Steam. Войдите в Steam и попробуйте ещё раз.");
+            string admin = RunsAsAdmin(env.SteamExe) ? " Steam запущен от имени администратора: Windows спросит разрешение (дважды — закрыть и запустить)." : "";
 
-            if (SteamRunning())
+            if (running())
             {
-                progress("Закрываю Steam…");
-                Log.Write("Облако: steam.exe -shutdown");
+                progress("Закрываю Steam…" + admin);
+                Log.Write("Облако: steam.exe -shutdown" + (admin.Length > 0 ? " (Steam от администратора)" : ""));
                 StartSteam(env.SteamExe, "-shutdown");
                 DateTime until = DateTime.UtcNow.AddSeconds(120);
-                while (SteamRunning())
+                while (running())
                 {
                     if (DateTime.UtcNow > until) throw new IOException("Steam не закрылся за 2 минуты. Закройте его вручную и нажмите кнопку ещё раз.");
                     Thread.Sleep(500);
@@ -347,7 +416,8 @@ namespace PhasmoLauncher
                 Thread.Sleep(2000);
             }
 
-            SteamStart started = null;
+            // Steam is closed now: it is started again even if the write fails
+            Exception writeError = null;
             try
             {
                 progress(enabled ? "Включаю облако в настройках Steam…" : "Выключаю облако в настройках Steam…");
@@ -356,12 +426,20 @@ namespace PhasmoLauncher
                 WriteCloudEnabled(env.CloudConfigPath, enabled, System.IO.Path.Combine(dataDir, "steam-config-backups"));
                 Log.Write("Облако: cloudenabled = " + (enabled ? "1" : "0") + " в " + env.CloudConfigPath);
             }
-            finally
+            catch (Exception ex) { writeError = ex; }
+
+            progress("Запускаю Steam…" + admin);
+            SteamStart started = MarkStart(env.SteamPath);
+            try { StartSteam(env.SteamExe, null); }
+            catch (SteamStartException ex)
             {
-                progress("Запускаю Steam…");
-                started = MarkStart(env.SteamPath);
-                StartSteam(env.SteamExe, null);
+                SteamStartException e = new SteamStartException("Steam закрыт и сам не запустился. " + ex.Message + " Запустите Steam сами.", ex);
+                e.SteamClosed = true;
+                e.CloudWritten = writeError == null;
+                Log.Write("Облако: " + e.Message);
+                throw e;
             }
+            if (writeError != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(writeError).Throw();
             return started;
         }
 
@@ -439,6 +517,15 @@ namespace PhasmoLauncher
             Log.Write(why);
             return false;
         }
+    }
+
+    /// <summary>steam.exe could not be started or closed; the message is for the user.</summary>
+    public sealed class SteamStartException : IOException
+    {
+        public bool SteamClosed;     // the launcher closed Steam and couldn't start it again
+        public bool CloudWritten;    // ...after the cloud setting had been written
+
+        public SteamStartException(string message, Exception inner) : base(message, inner) { }
     }
 
     /// <summary>Steam start mark (SteamEnv.MarkStart).</summary>

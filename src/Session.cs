@@ -474,7 +474,12 @@ namespace PhasmoLauncher
             {
                 Log.Write("Steam закрыт — запускаю");
                 SteamStart start = SteamEnv.MarkStart(env.SteamPath);
-                SteamEnv.StartSteam(env.SteamExe, null);
+                try { SteamEnv.StartSteam(env.SteamExe, null); }
+                catch (SteamStartException ex)
+                {
+                    Error(ex.Message + " Запустите Steam сами, войдите в аккаунт и попробуйте ещё раз.");
+                    return false;
+                }
                 string why;
                 if (SteamEnv.WaitReady(start, 180, out why)) return true;
                 Error(why + " Запустите Steam, войдите в аккаунт и попробуйте ещё раз.");

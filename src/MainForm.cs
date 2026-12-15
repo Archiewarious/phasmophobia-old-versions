@@ -850,6 +850,7 @@ namespace PhasmoLauncher
             Thread t = new Thread(delegate ()
             {
                 string error = null;
+                SteamStartException down = null;   // Steam was closed and didn't start again
                 Action<string> progress = delegate (string s)
                 {
                     try { BeginInvoke(new MethodInvoker(delegate { cloudProgress = s; Invalidate(); })); }
@@ -865,7 +866,13 @@ namespace PhasmoLauncher
                         if (!SteamEnv.WaitReady(started, 180, out why)) error = why;
                     }
                 }
-                catch (Exception ex) { error = ex.Message; Log.Write("Облако: " + ex); }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    Log.Write("Облако: " + ex);
+                    down = ex as SteamStartException;
+                    if (down != null && !down.SteamClosed) down = null;
+                }
                 try
                 {
                     BeginInvoke(new MethodInvoker(delegate
@@ -878,7 +885,19 @@ namespace PhasmoLauncher
                         RefreshEnv();
                         if (error == null && env.CloudEnabled != enable)
                             error = "после перезапуска Steam облако всё ещё " + (enable ? "выключено" : "включено") + ".";
-                        if (error != null)
+                        if (down != null)
+                        {
+                            // Steam is closed now: say so plainly, the user has to start it
+                            string state = down.CloudWritten ? " Облако Steam для Phasmophobia уже " + (enable ? "включено" : "выключено") + "." : "";
+                            if (next != null)
+                            {
+                                cloudError = down.Message + state + " Когда Steam запустится, нажмите «Играть» ещё раз.";
+                                cloudErrorVersion = next.Name;
+                                Log.Write("Играть " + next.Name + ": " + cloudError);
+                            }
+                            else Ask.Info(this, down.Message + state);
+                        }
+                        else if (error != null)
                         {
                             if (next != null)
                             {
@@ -1708,7 +1727,11 @@ namespace PhasmoLauncher
             if (!SteamEnv.SteamRunning())
             {
                 int a = Ask.Show(this, "Steam не запущен. Запустите его, дождитесь входа в аккаунт и нажмите «Скачать» ещё раз.", "Запустить Steam", "Отмена");
-                if (a == 0) SteamEnv.StartSteam(env.SteamExe, null);
+                if (a == 0)
+                {
+                    try { SteamEnv.StartSteam(env.SteamExe, null); }
+                    catch (SteamStartException ex) { Ask.Info(this, ex.Message + " Запустите Steam сами."); }
+                }
                 return;
             }
             string root = SelectedRoot;

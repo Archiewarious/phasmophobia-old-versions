@@ -378,6 +378,11 @@ Steam:   "game closed", cloud sync
   - The "is it time" decision is a pure function, `CloudBack.Decide`, with tests. Under test (`PHASMOLAUNCHER_TEST_ROOT`) Steam is never touched; the result is only recorded.
   - Progress shows in the "Game closed" card and in the status bar.
   - If the current version was played with the cloud off, Steam may report a cloud conflict. The "Game closed" card warns about it in one line: keep the files from this computer unless you played on another PC.
+- **Steam set to run as administrator.** `steam.exe` is started through the Windows shell (`SteamEnv.StartSteam`, `UseShellExecute`), so a «run this program as an administrator» flag brings up the UAC prompt instead of failing. Up to 0.2.x it was started directly, which fails with "The requested operation requires elevation"; a friend's Steam stayed closed before and after a game. If the shell still answers "elevation required", the start is tried once more with `runas`. A refused UAC prompt or any other failure is a `SteamStartException` with a message for the user, never a stack trace:
+  - `-shutdown` refused: Steam keeps running, nothing is written, the game does not start;
+  - Steam closed but not started again (`SteamClosed`, `CloudWritten`): the window says «Steam закрыт и сам не запустился… Запустите Steam сами» and that the cloud is already off (Play again once Steam is up); after a game the cloud-back process records `nosteam` and says the cloud is on but Steam must be started by hand; a session that had to start a closed Steam stops at once with the same advice instead of waiting 3 minutes; «Запустить Steam» before a download says it in a message.
+  - While Steam carries the flag (`AppCompatFlags\Layers` of the current user or the machine), the progress line warns that Windows will ask twice. The messages advise running Steam without administrator rights: a game started without them may not reach an elevated Steam.
+  - Tests replace `SteamEnv.Starter`; the real Steam and UAC are never touched.
 - **The game's own cloud backup is not managed.** It exists since version 0.8.0.0. For solo play on old versions the window suggests Steam's offline mode.
 
 ## 9. Performance

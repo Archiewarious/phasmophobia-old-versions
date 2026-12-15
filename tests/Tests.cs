@@ -72,6 +72,7 @@ static partial class Tests
         Run("Даты выхода: «15 авг» в списке, «Вышла 15 августа 2024» в панели", TestReleaseDates);
         Run("Свои «лучшие»: первый запуск, сохранение, пустой список", TestFavorites);
         Run("Steam: готовность после запуска по его логам", TestSteamReadyLogs);
+        Run("Steam от имени администратора: запуск через оболочку и runas, отказ в UAC, «запустите Steam сами»", TestSteamStartElevation);
         Run("registry.txt: все типы значений туда и обратно, порча файла", TestRegFile);
         RunSaveTests();
         RunVoiceTests();

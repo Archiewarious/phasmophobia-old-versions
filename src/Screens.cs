@@ -1234,6 +1234,7 @@ namespace PhasmoLauncher
             }
             else if (s.State == "none") main = "Облако Steam уже включено.";
             else if (s.State == "test") main = "Проверка: облако пора включать.";
+            else if (s.State == "nosteam") { main = "Облако Steam включено, но " + char.ToLower(s.Text[0]) + s.Text.Substring(1); warn = true; }
             else { main = "Облако Steam не включено: " + s.Text + "."; warn = true; }
             if (main == null) return 0;
             Font f = Th.F(Face.Body, 14, 400), ef = Th.F(Face.Body, 13, 400);

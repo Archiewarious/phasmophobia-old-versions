@@ -70,6 +70,8 @@ If Steam Cloud is on for Phasmophobia, Steam would upload the old version's save
 
 If the checkbox under the Play button («Автоматически возвращать актуальную версию и облако Steam», "Automatically restore the current version and Steam Cloud") is on, the launcher restarts Steam the same way after the game and turns the cloud back on.
 
+If Steam is set to run as administrator, Windows asks for permission twice during that restart (to close Steam and to start it). If you say no, or Steam doesn't come back for another reason, the launcher tells you to start Steam yourself. It is better to run Steam without administrator rights: steam.exe → Properties → Compatibility → clear «Run this program as an administrator». Otherwise an old version started without those rights may not see Steam.
+
 ## Voice chat in 0.9–0.10
 
 Versions on Photon Voice (0.9.0.0 and 0.9.3.1 are checked) connect voice chat to Kinetic's voice server, which has been shut down. The game retries every 1.5 seconds and freezes for about a second each time, so online play lags. The version card shows «Голос: сервер Kinetic отключён» (Voice: Kinetic's server is off) with a «Починить голос» (Fix voice) button.
