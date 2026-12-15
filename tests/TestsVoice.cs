@@ -378,7 +378,7 @@ static partial class Tests
 
     static void TestVoiceFixRevert()
     {
-        VoiceFix.MutexName = "PhasmoLauncherTest.Voice";
+        BuildPatch.MutexName = "PhasmoLauncherTest.Voice";
         VoiceBuild vb = MakeVoiceBuild("fix", 22, false);
         // another version on the same drive shares level1 through a hard link (identical files once)
         string twin = Path.Combine(work, "voice\\fix\\PhasmoLauncher\\builds\\0.9.3.0\\Phasmophobia_Data");
@@ -438,7 +438,7 @@ static partial class Tests
 
     static void TestVoiceCrash()
     {
-        VoiceFix.MutexName = "PhasmoLauncherTest.Voice";
+        BuildPatch.MutexName = "PhasmoLauncherTest.Voice";
         List<string> fixPoints = new List<string> { "fix-journal" };
         foreach (string f in new[] { "level1", "level13", "resources.assets" })
             foreach (string s in new[] { "fix-copy:", "fix-verified:", "fix-orig:", "fix-done:" }) fixPoints.Add(s + f);
@@ -447,15 +447,15 @@ static partial class Tests
         {
             VoiceBuild vb = MakeVoiceBuild("crash-fix-" + (n++), 22, false);
             string p = point;
-            VoiceFix.CrashAt = delegate (string at) { if (at == p) throw new Crash(at); };
+            BuildPatch.CrashAt = delegate (string at) { if (at == p) throw new Crash(at); };
             bool crashed = false;
             try { VoiceFix.Fix(vb.Dir, null, null); }
             catch (Crash) { crashed = true; }
-            finally { VoiceFix.CrashAt = null; }
+            finally { BuildPatch.CrashAt = null; }
             Check(crashed && File.Exists(Path.Combine(vb.Dir, VoiceFix.JournalName)), p + ": обрыв, журнал есть");
-            Check(VoiceFix.BeforeLaunch(vb.Dir) == null, p + ": перед запуском доделано");
+            Check(BuildPatch.BeforeLaunch(vb.Dir) == null, p + ": перед запуском доделано");
             CheckWhole(vb, p);
-            VoiceFix.Recover(vb.Dir);   // twice: nothing changes
+            BuildPatch.Recover(vb.Dir);   // twice: nothing changes
             CheckWhole(vb, p + " (второй раз)");
             Check(VoiceFix.Fix(vb.Dir, null, null).State == VoiceState.Fixed, p + ": правка дальше доходит до конца");
             CheckAll(vb, true, p);
@@ -468,13 +468,13 @@ static partial class Tests
             VoiceBuild vb = MakeVoiceBuild("crash-rev-" + (n++), 21, false);
             VoiceFix.Fix(vb.Dir, null, null);
             string p = point;
-            VoiceFix.CrashAt = delegate (string at) { if (at == p) throw new Crash(at); };
+            BuildPatch.CrashAt = delegate (string at) { if (at == p) throw new Crash(at); };
             bool crashed = false;
             try { VoiceFix.Revert(vb.Dir, null, null); }
             catch (Crash) { crashed = true; }
-            finally { VoiceFix.CrashAt = null; }
+            finally { BuildPatch.CrashAt = null; }
             Check(crashed, p + ": обрыв");
-            VoiceFix.Recover(vb.Dir);
+            BuildPatch.Recover(vb.Dir);
             CheckWhole(vb, p);
             bool left = false;
             foreach (string f in VoiceFiles) if (File.Exists(Path.Combine(vb.Data, f + VoiceFix.OrigSuffix))) left = true;
@@ -486,14 +486,14 @@ static partial class Tests
 
     static void TestVoiceRefusals()
     {
-        VoiceFix.MutexName = "PhasmoLauncherTest.Voice";
+        BuildPatch.MutexName = "PhasmoLauncherTest.Voice";
         VoiceBuild vb = MakeVoiceBuild("refuse", 22, false);
-        Func<string, long> free = VoiceFix.FreeSpace;
-        VoiceFix.FreeSpace = delegate { return 1000; };
+        Func<string, long> free = BuildPatch.FreeSpace;
+        BuildPatch.FreeSpace = delegate { return 1000; };
         bool refused = false;
         try { VoiceFix.Fix(vb.Dir, null, null); }
         catch (InvalidOperationException ex) { refused = ex.Message.Contains("места"); }
-        finally { VoiceFix.FreeSpace = free; }
+        finally { BuildPatch.FreeSpace = free; }
         Check(refused, "нет места: отказ");
         CheckAll(vb, false, "нет места");
         Check(!File.Exists(Path.Combine(vb.Dir, VoiceFix.JournalName)), "нет места: журнала нет");
@@ -517,7 +517,7 @@ static partial class Tests
         {
             Thread t = new Thread(delegate ()
             {
-                using (Mutex m = new Mutex(false, VoiceFix.MutexName))
+                using (Mutex m = new Mutex(false, BuildPatch.MutexName))
                 {
                     m.WaitOne();
                     taken.Set();
@@ -529,8 +529,8 @@ static partial class Tests
             taken.WaitOne();
             try
             {
-                Check(VoiceFix.IsRunning(), "замок занят");
-                Check(VoiceFix.BeforeLaunch(vb.Dir) != null, "запуск во время починки: отказ с причиной");
+                Check(BuildPatch.IsRunning(), "замок занят");
+                Check(BuildPatch.BeforeLaunch(vb.Dir) != null, "запуск во время починки: отказ с причиной");
                 refused = false;
                 try { VoiceFix.Fix(vb.Dir, null, null); }
                 catch (InvalidOperationException) { refused = true; }
@@ -538,7 +538,7 @@ static partial class Tests
             }
             finally { release.Set(); t.Join(); }
         }
-        Check(!VoiceFix.IsRunning() && VoiceFix.BeforeLaunch(vb.Dir) == null, "замок свободен: запуск можно");
+        Check(!BuildPatch.IsRunning() && BuildPatch.BeforeLaunch(vb.Dir) == null, "замок свободен: запуск можно");
         CheckAll(vb, false, "отказы");
     }
 

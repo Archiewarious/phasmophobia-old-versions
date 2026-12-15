@@ -63,31 +63,14 @@ namespace PhasmoLauncher
         /// <summary>Kinetic's voice AppIds that are known to be archived.</summary>
         public static readonly string[] KineticAppIds = { "ba74ed69-8973-4bc2-a3a6-f83d9d1e0f3c" };
 
+        /// <summary>Journal voice.ini; .orig-voice is the name of the manual fix, so a build fixed by hand is recognised.</summary>
+        public static readonly PatchKind Kind = new PatchKind("Голос", "voice.ini", "voice");
         public const string JournalName = "voice.ini";
         public const string OrigSuffix = ".orig-voice", TmpSuffix = ".voice-tmp", DelSuffix = ".voice-del";
         public const int CacheVersion = 1;
         const string Ggm = "globalgamemanagers.assets";
 
-        /// <summary>Held while files of any build are being changed. Tests use their own name.</summary>
-        public static string MutexName = SaveLayout.IsTest ? "PhasmoLauncherTest.Voice" : "PhasmoLauncher.Voice";
-
-        /// <summary>Free bytes on the drive of a folder. Tests replace it.</summary>
-        public static Func<string, long> FreeSpace = delegate (string dir) { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))).AvailableFreeSpace; };
-
-        /// <summary>Test hook: throws at a named point to simulate a crash.</summary>
-        public static Action<string> CrashAt;
-        static void Point(string name) { if (CrashAt != null) CrashAt(name); }
-
-        public static bool IsRunning() { return Locks.Busy(MutexName); }
-
-        /// <summary>Whether a file name belongs to the fix (dedup leaves them alone).</summary>
-        public static bool IsOwnFile(string name)
-        {
-            return name.EndsWith(OrigSuffix, StringComparison.OrdinalIgnoreCase) || name.EndsWith(TmpSuffix, StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(DelSuffix, StringComparison.OrdinalIgnoreCase);
-        }
-
-        static string DataDir(string buildDir) { return Path.Combine(buildDir, "Phasmophobia_Data"); }
+        static string DataDir(string buildDir) { return BuildPatch.DataDir(buildDir); }
 
         static readonly Regex Guid = new Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
         static readonly Regex SceneOrAssets = new Regex("^(level[0-9]+|sharedassets[0-9]+\\.assets|resources\\.assets)$", RegexOptions.IgnoreCase);
@@ -399,43 +382,23 @@ namespace PhasmoLauncher
         // ------------------------------------------------------------ changing the files
 
         /// <summary>
-        /// Changes the version's files: each file is copied to .voice-tmp, edited, read again and compared byte by byte with
-        /// the original, then the original becomes .orig-voice and the copy takes its name (two renames).
-        /// blocked: why it can't run now (a game, a download…), or null. progress(done, total) counts files.
+        /// Changes the version's files through BuildPatch: each copy is edited at the places, parsed again and compared with the
+        /// original byte by byte. blocked: why it can't run now (a game, a download…), or null. progress(done, total) counts files.
         /// Returns the state after. Throws InvalidOperationException with a message for the user when it refuses.
         /// </summary>
         public static VoiceInfo Fix(string buildDir, Func<string> blocked, Action<int, int> progress)
         {
-            return Exclusive(buildDir, blocked, delegate
+            return BuildPatch.Exclusive(buildDir, blocked, delegate
             {
                 string dataDir = DataDir(buildDir);
                 VoiceInfo v = Scan(dataDir);
                 if (v.State == VoiceState.Unknown) throw new InvalidOperationException("Эта версия устроена иначе, файлы не тронуты: " + v.Why);
                 if (v.State != VoiceState.Original) { Store(buildDir, v); return v; }
                 List<string> files = v.FilesToFix();
-                long need = 64L << 20;
-                foreach (string f in files)
-                {
-                    string p = Path.Combine(dataDir, f);
-                    if (File.Exists(p + OrigSuffix)) throw new InvalidOperationException("Рядом с " + f + " уже лежит " + f + OrigSuffix + " — непонятно, какой из них оригинал. Файлы не тронуты.");
-                    need += new FileInfo(p).Length;
-                }
-                long free = FreeSpace(dataDir);
-                if (free < need) throw new InvalidOperationException("На диске не хватает места: нужно " + Fmt.Size(need) + ", свободно " + Fmt.Size(free) + ". Файлы не тронуты.");
-
-                Ini j = new Ini();
-                j.Set("voice", "op", "fix");
-                j.Set("voice", "files", string.Join(",", files.ToArray()));
-                j.Set("voice", "started", Fmt.Now());
-                j.Save(Path.Combine(buildDir, JournalName));
-                Point("fix-journal");
-                for (int i = 0; i < files.Count; i++)
-                {
-                    if (progress != null) progress(i, files.Count);
-                    FixFile(dataDir, files[i], v.Places);
-                }
-                if (progress != null) progress(files.Count, files.Count);
-                File.Delete(Path.Combine(buildDir, JournalName));
+                BuildPatch.Change(buildDir, Kind, files,
+                    delegate (string original, string copy) { Edit(copy, Path.GetFileName(original), v.Places); },
+                    delegate (string original, string copy) { Verify(original, copy, PlacesIn(v.Places, Path.GetFileName(original))); },
+                    progress);
                 VoiceInfo after = Scan(dataDir);
                 Store(buildDir, after);
                 Log.Write("Голос " + Path.GetFileName(buildDir) + " починен: " + string.Join(", ", files.ToArray()) + " → " + Describe(after));
@@ -443,16 +406,16 @@ namespace PhasmoLauncher
             });
         }
 
-        static void FixFile(string dataDir, string name, List<VoicePlace> all)
+        static List<VoicePlace> PlacesIn(List<VoicePlace> all, string name)
         {
-            string path = Path.Combine(dataDir, name), tmp = path + TmpSuffix, orig = path + OrigSuffix;
-            List<VoicePlace> places = all.FindAll(delegate (VoicePlace p) { return p.File == name && !p.Fixed; });
-            if (File.Exists(tmp)) File.Delete(tmp);
-            CopyDurable(path, tmp);
-            Point("fix-copy:" + name);
-            using (FileStream fs = new FileStream(tmp, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            return all.FindAll(delegate (VoicePlace p) { return p.File == name && !p.Fixed; });
+        }
+
+        static void Edit(string copy, string name, List<VoicePlace> all)
+        {
+            using (FileStream fs = new FileStream(copy, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                foreach (VoicePlace p in places)
+                foreach (VoicePlace p in PlacesIn(all, name))
                 {
                     byte[] now = new byte[p.AppId ? 36 : 4];
                     fs.Position = p.Offset;
@@ -463,12 +426,6 @@ namespace PhasmoLauncher
                 }
                 fs.Flush(true);
             }
-            Verify(path, tmp, places);
-            Point("fix-verified:" + name);
-            File.Move(path, orig);
-            Point("fix-orig:" + name);
-            File.Move(tmp, path);
-            Point("fix-done:" + name);
         }
 
         static bool IsOriginalValue(VoicePlace p, byte[] b)
@@ -526,24 +483,14 @@ namespace PhasmoLauncher
             return got;
         }
 
-        static void CopyDurable(string from, string to)
-        {
-            using (FileStream src = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan))
-            using (FileStream o = new FileStream(to, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
-            {
-                src.CopyTo(o, 1 << 20);
-                o.Flush(true);
-            }
-            File.SetLastWriteTimeUtc(to, DateTime.UtcNow);
-        }
-
         /// <summary>
-        /// «Вернуть как было»: for every edited file with an .orig-voice next to it, the edited one becomes .voice-del,
-        /// .orig-voice takes its name, .voice-del is deleted. The originals are checked first (same size, original values).
+        /// «Вернуть как было»: every edited file with an .orig-voice next to it gets its original back (BuildPatch.Undo).
+        /// The originals are checked first: same size; at each place the original value, or the same value as now for a place
+        /// this version had right already; at least one original.
         /// </summary>
         public static VoiceInfo Revert(string buildDir, Func<string> blocked, Action<int, int> progress)
         {
-            return Exclusive(buildDir, blocked, delegate
+            return BuildPatch.Exclusive(buildDir, blocked, delegate
             {
                 string dataDir = DataDir(buildDir);
                 VoiceInfo v = Scan(dataDir);
@@ -555,8 +502,6 @@ namespace PhasmoLauncher
                 {
                     string path = Path.Combine(dataDir, f), orig = path + OrigSuffix;
                     if (new FileInfo(orig).Length != new FileInfo(path).Length) throw new InvalidOperationException(f + OrigSuffix + " другого размера — не похоже на оригинал. Файлы не тронуты.");
-                    // each place holds the original value there, or the same value as now (a place this version had right already);
-                    // at least one must be original, or this is not the file the fix set aside
                     bool anyOriginal = false, bad = false;
                     using (FileStream fs = new FileStream(orig, FileMode.Open, FileAccess.Read, FileShare.Read))
                         foreach (VoicePlace p in v.Places)
@@ -570,108 +515,12 @@ namespace PhasmoLauncher
                         }
                     if (bad || !anyOriginal) throw new InvalidOperationException("В " + f + OrigSuffix + " не исходные значения — не похоже на оригинал. Файлы не тронуты.");
                 }
-                Ini j = new Ini();
-                j.Set("voice", "op", "revert");
-                j.Set("voice", "files", string.Join(",", files.ToArray()));
-                j.Set("voice", "started", Fmt.Now());
-                j.Save(Path.Combine(buildDir, JournalName));
-                Point("revert-journal");
-                for (int i = 0; i < files.Count; i++)
-                {
-                    if (progress != null) progress(i, files.Count);
-                    string path = Path.Combine(dataDir, files[i]);
-                    if (File.Exists(path + DelSuffix)) File.Delete(path + DelSuffix);
-                    File.Move(path, path + DelSuffix);
-                    Point("revert-del:" + files[i]);
-                    File.Move(path + OrigSuffix, path);
-                    Point("revert-orig:" + files[i]);
-                    File.Delete(path + DelSuffix);
-                }
-                if (progress != null) progress(files.Count, files.Count);
-                File.Delete(Path.Combine(buildDir, JournalName));
+                BuildPatch.Undo(buildDir, Kind, files, progress);
                 VoiceInfo after = Scan(dataDir);
                 Store(buildDir, after);
                 Log.Write("Голос " + Path.GetFileName(buildDir) + " возвращён как было: " + string.Join(", ", files.ToArray()) + " → " + Describe(after));
                 return after;
             });
-        }
-
-        static VoiceInfo Exclusive(string buildDir, Func<string> blocked, Func<VoiceInfo> op)
-        {
-            if (!Builds.InBuildsFolder(buildDir) || !File.Exists(Path.Combine(buildDir, "Phasmophobia.exe")))
-                throw new InvalidOperationException("Это не версия из папки программы: её файлы не меняются.");
-            using (Mutex m = new Mutex(false, MutexName))
-            {
-                if (!Locks.TryTake(m, 0)) throw new InvalidOperationException("Голос уже чинится, подождите.");
-                try
-                {
-                    string why = blocked != null ? blocked() : null;
-                    if (why != null) throw new InvalidOperationException(why);
-                    RecoverLocked(buildDir);
-                    return op();
-                }
-                finally { m.ReleaseMutex(); }
-            }
-        }
-
-        // ------------------------------------------------------------ after a crash
-
-        /// <summary>
-        /// Before a launch: null if the build can run, or why not (the fix is running right now). Finishes an interrupted fix.
-        /// </summary>
-        public static string BeforeLaunch(string buildDir)
-        {
-            if (!File.Exists(Path.Combine(buildDir, JournalName)) && !IsRunning()) return null;
-            using (Mutex m = new Mutex(false, MutexName))
-            {
-                if (!Locks.TryTake(m, 0)) return "Программа сейчас чинит голос в версии. Подождите несколько секунд.";
-                try { RecoverLocked(buildDir); }
-                finally { m.ReleaseMutex(); }
-            }
-            return null;
-        }
-
-        /// <summary>Finishes or undoes an interrupted fix or revert (see RecoverLocked). Does nothing while another one runs.</summary>
-        public static void Recover(string buildDir)
-        {
-            if (!File.Exists(Path.Combine(buildDir, JournalName))) return;
-            using (Mutex m = new Mutex(false, MutexName))
-            {
-                if (!Locks.TryTake(m, 0)) return;
-                try { RecoverLocked(buildDir); }
-                finally { m.ReleaseMutex(); }
-            }
-        }
-
-        /// <summary>
-        /// Fix: a file that already became .orig-voice gets its verified copy back under its name (the copy was checked before
-        /// the first rename); a file still in place loses its unfinished copy. Revert: a file that became .voice-del gets
-        /// its original back, then .voice-del goes. Either way every file is whole: original or fully edited.
-        /// </summary>
-        static void RecoverLocked(string buildDir)
-        {
-            string journal = Path.Combine(buildDir, JournalName);
-            if (!File.Exists(journal)) return;
-            Ini j = Ini.Load(journal);
-            string op = j.Get("voice", "op", "");
-            string dataDir = DataDir(buildDir);
-            foreach (string f in (j.Get("voice", "files") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (f.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || f.Contains("..")) continue;
-                string path = Path.Combine(dataDir, f);
-                if (op == "fix")
-                {
-                    if (!File.Exists(path) && File.Exists(path + OrigSuffix) && File.Exists(path + TmpSuffix)) File.Move(path + TmpSuffix, path);
-                    if (File.Exists(path) && File.Exists(path + TmpSuffix)) File.Delete(path + TmpSuffix);
-                }
-                else if (op == "revert")
-                {
-                    if (!File.Exists(path) && File.Exists(path + OrigSuffix) && File.Exists(path + DelSuffix)) File.Move(path + OrigSuffix, path);
-                    if (File.Exists(path) && File.Exists(path + DelSuffix)) File.Delete(path + DelSuffix);
-                }
-            }
-            File.Delete(journal);
-            Log.Write("Голос " + Path.GetFileName(buildDir) + ": недоделанное (" + op + ") доведено после обрыва");
         }
     }
 }

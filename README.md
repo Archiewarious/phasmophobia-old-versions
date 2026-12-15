@@ -79,7 +79,13 @@ Versions on Photon Voice (0.9.0.0 and 0.9.3.1 are checked) connect voice chat to
 - It changes 3 files of that version (`resources.assets`, `level1`, `level13`): the voice server's AppId and one setting that asks for Steam authentication. The originals stay next to them as `*.orig-voice`, so the version takes about 310 MB more.
 - «Вернуть как было» (Undo) on the card puts the originals back.
 - Voice goes through the launcher's own Photon Voice application: the free plan allows 20 players online at once. Voice works between players whose versions are fixed the same way.
-- With «Чинить голос сразу после скачивания» (Fix voice right after download) in Settings, on by default, a newly downloaded version is fixed without asking.
+- With «Чинить старые версии сразу после скачивания» (Fix old versions right after download) in Settings, on by default, a newly downloaded version is fixed without asking (voice and the profile below).
+
+**Profile from Kinetic's cloud.** In 0.9.x the game takes your level and prestige from Kinetic's cloud over the version's save. Prestige above 20 is unknown to these versions, and then other players in the room don't get the ghost type and the results screen. The «Профиль» (Profile) row on the card has «Отключить облако Kinetic» (Turn off Kinetic's cloud):
+
+- it changes one file, `StreamingAssets\UnityServicesProjectConfiguration.json`: the Unity services environment name gets a name that doesn't exist. The original stays next to it as `.orig-cloud`; «Вернуть как было» (Undo) puts it back;
+- **every time the game starts it shows a «Failed to connect to Unity Gaming Services… invalid environment name» window.** Click «Принять» (Accept): after that the game works, and the profile comes from the launcher's save;
+- versions whose voice runs through Unity's services (Vivox), and the current Steam version, are not touched.
 - A version whose files look different is not touched («эта версия устроена иначе, не трогаю»). The current Steam version is never touched.
 
 ## How to undo everything
@@ -88,7 +94,7 @@ Versions on Photon Voice (0.9.0.0 and 0.9.3.1 are checked) connect voice chat to
 - **Main save.** It always comes back on its own after the game or on the launcher's next start. Copies are in `AppData\LocalLow\PhasmoLauncher\backups`.
 - **Launch through Steam** (if you turned it on in Settings). Click «Выключить» (Turn off) in the same place and clear the line in Steam: Phasmophobia → Properties → General → Launch Options. Then delete the `<Steam folder>\PhasmoLauncher` folder.
 - **Statistics in the main save.** Settings → «Резервные копии» → «Вернуть» (Restore) on the copy named «перед статистикой из …».
-- **Voice fix.** «Вернуть как было» (Undo) under «Голос» on the version's card.
+- **Voice and profile fixes.** «Вернуть как было» (Undo) in the «Голос» and «Профиль» rows of the version's card.
 - **Downloaded versions.** The «Удалить версию» (Delete version) button in the launcher, or the `PhasmoLauncher\builds` folder on the chosen drive.
 - **The whole launcher.** Close the game and the launcher, then delete `PhasmoLauncher.exe` and the `AppData\LocalLow\PhasmoLauncher` folder. That folder holds the saves of old versions and backups of your main save, so keep a copy if you still need them.
 

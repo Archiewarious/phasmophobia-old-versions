@@ -76,6 +76,7 @@ static partial class Tests
         Run("registry.txt: все типы значений туда и обратно, порча файла", TestRegFile);
         RunSaveTests();
         RunVoiceTests();
+        RunProfileTests();
         Run("Сейв версии: туда и обратно, два сейва одной версии", TestRoundTrip);
         Run("Сейв версии: обрыв в каждой точке подмены (с настройками и пустой)", TestSwapInterrupts);
         Run("Сейв версии: обрыв в каждой точке возврата", TestReturnInterrupts);
@@ -2201,6 +2202,8 @@ static partial class Tests
         new[] { "voice-fixed", "0.9.3.1", "10-голос-3-исправлено" },
         new[] { "voice-unknown", "0.9.3.1", "10-голос-4-устроено-иначе" },
         new[] { "voice-played", "0.9.3.1", "10-голос-5-после-игры" },
+        new[] { "fixes-original", "0.9.3.1", "10-голос-6-и-профиль" },
+        new[] { "fixes-fixed", "0.9.3.1", "10-голос-7-и-профиль-исправлено" },
     };
 
     static void Screenshots(string dir)

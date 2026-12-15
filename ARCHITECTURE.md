@@ -85,7 +85,7 @@ On every drive that holds builds:
   builds\0.16.1.2\                         the build plus build.ini (version, manifest, size, download date;
                                            [save]: the save generation found in the code, cached; [dedup]: hard-link pass done, own bytes;
                                            [voice]: voice technology, state and places, cached, section 17)
-                                           voice.ini: an unfinished voice fix or undo; no file = none (section 17)
+                                           voice.ini, cloud.ini: an unfinished voice or profile fix or undo; no file = none (17, 18)
   _download\                               Steam writes here during a download
 ```
 
@@ -466,6 +466,8 @@ What is covered:
 
 15. **Voice (17).** The SerializedFile reader on files the test writes itself: formats 21 and 22, with and without typetree, a short or cut file is a `FormatException`. Finding the places in a build shaped like 0.9.3.1 (next to an unrelated MonoBehaviour that also ends with 1,1,1,1), the `build.ini` cache, no `PunVoiceClient` → no row, Steam's install never looked at. «Устроено иначе» (an unknown AppId, two ServerSettings, no `usePunAuthValues` in the code, a field not 0/1) changes nothing. The fix gives exactly the bytes computed by the test, keeps a hard link of another build on the original, a second fix does nothing, the undo is byte for byte; a part-fixed build, a leftover `.orig-voice`, a forged original. An interruption at every point of the fix and of the undo, recovery twice: every file wholly original or wholly fixed, then the operation finishes. No free space, a game, a folder outside `builds`, the mutex held by another fix. The game log signs; the hard-link pass leaves `.orig-voice` alone. With `--voice-source <build>` a real build is read (only read) and must give the three places of the table.
 
+16. **Profile (18).** `JsonSpans`: escapes, non-ASCII, a surrogate pair, a BOM, positions; trailing commas, unclosed strings, bad escapes, control characters, bad UTF-8 and a key twice are errors. When the file is changed and when not (no file, no Cloud Save, Vivox, another value, no key, broken JSON, `Keys`/`Values` of different length, Steam's install). The edit equals the expected bytes on one-line, pretty-printed and BOM files, a second fix does nothing, the undo is byte for byte, a forged `.orig-cloud` is refused; with the voice fix in the same build each undoes alone. An interruption at every point of the fix and of the undo. Steam started as administrator (8): `runas` retry, a refused UAC prompt, other errors, Steam closed but not started.
+
 The tests need the version table and a save backup. By default they are looked up one folder above the repository; the paths can be passed as `--table` and `--save-source`.
 
 ## 13. Verified in practice
@@ -594,18 +596,20 @@ A hard link of another build to the original (16.9) keeps pointing at the untouc
 
 **«Вернуть как было»**: `.orig-voice` files are checked first (same size; at each place the original value, or the same value as now for a place the version already had right; at least one original), then `<file>` → `<file>.voice-del`, `<file>.orig-voice` → `<file>`, `.voice-del` deleted.
 
-**Journal** `voice.ini` in the build folder (`op=fix|revert`, the files), written before the first copy. Recovery (window scan, `Fix`/`Revert` themselves, and `Session.BeforeLaunch` of that build):
+The copy, rename, journal and recovery machinery is `BuildPatch` (`BuildPatch.cs`), shared with the profile fix (section 18); `VoiceFix` gives it the files, the edit and the check.
+
+**Journal** `voice.ini` in the build folder (`op=fix|revert`, the files), written before the first copy. Recovery (window scan, `Fix`/`Revert` themselves, and `BuildPatch.BeforeLaunch` in the session and the shim for that build):
 - fix: a file already renamed to `.orig-voice` with its `.voice-tmp` present gets the copy under its name (the copy was verified before the first rename); a file still in place loses its unfinished `.voice-tmp`;
 - revert: a file renamed to `.voice-del` gets `.orig-voice` back under its name; then `.voice-del` goes.
 
 Every file ends wholly original or wholly edited. A half-fixed build shows «Починить голос» again, which does the rest.
 
-**Locks and refusals.** `Fix` and `Revert` hold the mutex `PhasmoLauncher.Voice`; the window doesn't start them during a game, a session, a download or a deletion of that version, and while a Phasmophobia process exists. A session or the Steam shim launching a build while the mutex is held refuses (exit code 14); the window disables Play and «Удалить версию» for the version being changed. The hard-link pass stops while the mutex is held and never links `*.orig-voice`, `*.voice-tmp`, `*.voice-del`. Not enough free space for copies of the files (+64 MB) — nothing starts. A leftover `.orig-voice` next to a file still to fix — nothing starts. Steam's own install is never changed: only builds in `<root>\PhasmoLauncher\builds\`.
+**Locks and refusals.** `Fix` and `Revert` (of the voice and of the profile) hold one mutex, `PhasmoLauncher.Voice`; the window doesn't start them during a game, a session, a download or a deletion of that version, and while a Phasmophobia process exists. A session or the Steam shim launching a build while the mutex is held refuses (exit code 14); the window disables Play and «Удалить версию» for the version being changed. The hard-link pass stops while the mutex is held and never links `*.orig-voice`, `*.voice-tmp`, `*.voice-del`. Not enough free space for copies of the files (+64 MB) — nothing starts. A leftover `.orig-voice` next to a file still to fix — nothing starts. Steam's own install is never changed: only builds in `<root>\PhasmoLauncher\builds\`.
 
 ### Window
 
-- The card of a downloaded version, under «Онлайн», a «Голос» row: «сервер Kinetic отключён, из-за этого лаги» + «Починить голос» (with a confirmation: «Меняет N файла этой версии, оригиналы остаются, вернуть можно кнопкой»), «через сервер лаунчера» + «Вернуть как было», «исправляю файлы… 2 из 3», «эта версия устроена иначе, не трогаю». No row for other voice technologies.
-- Settings: «Чинить голос сразу после скачивания», on by default (`[settings] voiceFix`). After a download finishes and the scan has looked at the build, an `Original` build is fixed without a question.
+- The card of a downloaded version, under «Онлайн», a «Голос» row: «сервер Kinetic отключён, из-за этого лаги» + «Починить голос» (with a confirmation: «Меняет N файла этой версии, оригиналы остаются, вернуть можно кнопкой»), «через сервер лаунчера» + «Вернуть как было», «исправляю файлы… 2 из 3», «эта версия устроена иначе, не трогаю». No row for other voice technologies. The button or link stands right after the text on the same line (rows of 30 px), so the «Голос» and «Профиль» rows fit a 660 px window; when the window is short, «Прокачка», then «Сейв», then «Онлайн» give way to them.
+- Settings: «Чинить старые версии сразу после скачивания» (voice and profile), on by default (`[settings] voiceFix`). After a download finishes and the scan has looked at the build, whatever is `Original` is fixed without a question, voice first, then the profile.
 - After a game, `GameLog` looks for `ApplicationArchived` / `Operation 230` (Kinetic's server) and `MaxCcuReached` (the launcher's server is full); the line above the card says so. After a game the card shows no fact rows (the line needs the room), so «Починить голос» is a link under that line, like «Отчёт об ошибке»; pressing it brings the card with the «Голос» row back to show the progress.
 
 ### Risks
@@ -614,6 +618,20 @@ Every file ends wholly original or wholly edited. A half-fixed build shows «П�
 - The AppId is public (in the code and the exe): anyone can spend its limit.
 - Only 0.9.0.0 and 0.9.3.1 are checked. Other 0.9.x–0.10.0.0 and 2020 – July 2021 builds are not: the code looks at the files, not at a version list, and a build that looks different gets «не трогаю».
 - Voice between two players on the fixed build is not checked yet.
+
+## 18. Kinetic's cloud profile in old versions
+
+0.9.x signs in to Unity Gaming Services and takes level and prestige from Kinetic's Cloud Save over the version's own save: the log shows «Prestige: 22 | New Level: 512» while the save and the registry hold the 999 / 20 that Fit wrote. A prestige the version doesn't know breaks `CloudEvents.GetLegacyBadge` → NullReferenceException in `ProfileCard.AssignPlayer`. On a client it happens inside Photon's `DispatchIncomingCommands`, which drops the rest of the batch, so that player never gets the ghost type and the results screen. Checked in the game on 15.12.2026 with a fix by hand (owner's decision: the launcher does it).
+
+**The fix.** `Phasmophobia_Data\StreamingAssets\UnityServicesProjectConfiguration.json` (`ProfileFix`): the value of `com.unity.services.core.environment-name` → `phasmo-offline`, an environment that doesn't exist. `com.unity.services.core.cloud-environment` stays `production`. Result: the profile card shows the level of the local save, the results screen and the ghost type load, and at every start the game shows one «Failed to connect to Unity Gaming Services … invalid environment name» window, closed with «Принять». Not checked yet: money and experience for a contract without the cloud.
+
+**Reading the file as JSON.** `JsonSpans` is a strict reader over the file's UTF-8 bytes (a BOM is skipped and kept) that records where every value lies. The value is found by key: the index of `environment-name` in `Keys`, then `Values[i].m_Value`, which must be a string; `Keys` and `Values` must be the same length, a key may occur only once. Only the bytes of that string change; the rest of the file stays byte for byte (in 0.9.3.1: 2491 → 2495 bytes, exactly the manual fix).
+
+**When.** The file must name `com.unity.services.cloudsave.*` or `com.unity.services.cloudcode.*`. A file that also names `com.unity.services.vivox.*` is left alone (no row): there Unity's services carry the voice, and a wrong environment would cut it. The value `production` → «Отключить облако Kinetic»; `phasmo-offline` → already done (a build fixed by hand with `.orig-cloud` is recognised and can be undone); anything else, a broken file, no key → «эта версия устроена иначе, не трогаю». Read on every scan (2.5 KB), not cached. Only builds in `<root>\PhasmoLauncher\builds\`: the current version in Steam also has Cloud Save, Cloud Code and Vivox and is never touched.
+
+**Changing.** `BuildPatch` as in section 17, kind «Профиль»: journal `cloud.ini`, `.orig-cloud`, `.cloud-tmp`, `.cloud-del`, the same lock. The copy is checked by parsing it again: the environment name is `phasmo-offline`, every other key and value equals the original's (compared as parsed JSON), and the bytes before and after the value are the original's. «Вернуть как было» first checks that `.orig-cloud` is the original of this very file: the current file must be it with only the value changed, and its value must be `production`.
+
+**Window.** A «Профиль» row under «Голос»: «из облака Kinetic поверх сейва» + «Отключить облако Kinetic» (the confirmation says what breaks, that one file changes and the original stays, and warns about the Unity window at start), then «из сейва программы · окно Unity при запуске: «Принять»» + «Вернуть как было». README says the same.
 
 ## Sources
 

@@ -173,7 +173,7 @@ namespace PhasmoLauncher
                 {
                     n = Dedup.PassAll(list,
                         delegate (string v) { return v == busyJob || v == busyDel; },
-                        delegate { return Session.IsRunning() || VoiceFix.IsRunning() || !DedupWanted; }, recount);
+                        delegate { return Session.IsRunning() || BuildPatch.IsRunning() || !DedupWanted; }, recount);
                 }
                 catch (Exception ex) { Log.Write("Одинаковые файлы: " + ex); }
                 try

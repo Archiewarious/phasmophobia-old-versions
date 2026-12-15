@@ -534,7 +534,8 @@ namespace PhasmoLauncher
                 }
                 List<BuildInfo> b = Builds.Scan(Builds.CandidateRoots(e, extra));
                 Dictionary<string, BuildFacts> bf = DetectAll(b);
-                Dictionary<string, VoiceInfo> vf = VoiceAll(b);
+                Dictionary<string, ProfileInfo> pf;
+                Dictionary<string, VoiceInfo> vf = FixesAll(b, out pf);
                 foreach (BuildInfo x in b)
                 {
                     // builds moved by hand have no build.ini: compute the size ourselves (read-only)
@@ -553,7 +554,7 @@ namespace PhasmoLauncher
                         diskTotals = totals;
                         builds = b;
                         foreach (KeyValuePair<string, BuildFacts> x in bf) facts[x.Key] = x.Value;
-                        if (!readOnly) voices = vf;
+                        if (!readOnly) { voices = vf; profiles = pf; }
                         scanning = false;
                         VoiceAfterScan();
                         StartDedup();
@@ -1959,6 +1960,7 @@ namespace PhasmoLauncher
             sessionVersion = doneVersion = finishedVersion = deletedVersion = deleting = null;
             previewRecord = null;
             voices.Clear();
+            profiles.Clear();
             voiceBusy = null;
             previewProgress = null;
             previewOld = null;
@@ -2103,6 +2105,8 @@ namespace PhasmoLauncher
                 case "voice-busy": PreviewVoice(version, VoiceState.Original, true); Select(version, true); break;
                 case "voice-fixed": PreviewVoice(version, VoiceState.Fixed, false); Select(version, true); break;
                 case "voice-unknown": PreviewVoice(version, VoiceState.Unknown, false); Select(version, true); break;
+                case "fixes-original": PreviewVoice(version, VoiceState.Original, false, ProfileState.Original); Select(version, true); break;
+                case "fixes-fixed": PreviewVoice(version, VoiceState.Fixed, false, ProfileState.Fixed); Select(version, true); break;
                 case "voice-played":
                     PreviewVoice(version, VoiceState.Original, false);
                     PreviewSlots(version, 1);

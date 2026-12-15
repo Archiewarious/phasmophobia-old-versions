@@ -987,6 +987,17 @@ namespace PhasmoLauncher
                 string[] facts6 = CardFacts(v, cs, b != null);
                 string[] names6 = { "Прокачка", "Сейв", "Онлайн" };
                 Font ff = Th.F(Face.Body, 14, 400);
+                // then the fixes of the build's files (voice, profile); in a short window the plain lines give way to them, top first
+                List<FixRow> fixes = old ? FixRows(v) : new List<FixRow>();
+                if (fixes.Count > 0)
+                {
+                    float upper0 = bottom - CloudBackH(c, w) - 12 - 60 - (cs != null ? 12 + 56 : 66 + 14);
+                    float room = upper0 - 38 - y, need = 0;   // the «Открыть папку» line stays free
+                    foreach (FixRow fr in fixes) need += fr.H;
+                    for (int i = 0; i < 3; i++) if (facts6[i] != null) need += 22;
+                    for (int i = 0; i < 3 && need > room; i++)
+                        if (facts6[i] != null) { facts6[i] = null; need -= 22; }
+                }
                 bool any = false;
                 for (int i = 0; i < 3; i++)
                 {
@@ -996,9 +1007,8 @@ namespace PhasmoLauncher
                     y += 22;
                     any = true;
                 }
-                float vh = PaintVoiceRow(c, v, x, y, w);
-                y += vh;
-                if (any || vh > 0) y += 14;
+                foreach (FixRow fr in fixes) { y += PaintFixRow(c, fr, x, y, w); any = true; }
+                if (any) y += 14;
             }
 
             string size, save;
@@ -1648,7 +1658,7 @@ namespace PhasmoLauncher
                 new[] { "set:stats", "Переносить статистику в актуальную версию", "Смерти, фото, призраки и карты из старой версии 0.7+ прибавляются к основному сейву, перед этим — резервная копия." },
                 new[] { "set:carry", "Брать звук, мышь, микрофон и экран из актуальной", "Если поменять их в старой версии, при следующем запуске вернутся как в актуальной. Графика у каждого сейва своя." },
                 new[] { "set:dedup", "Хранить одинаковые файлы версий один раз", "Одинаковые файлы скачанных версий на одном диске занимают место один раз (жёсткие ссылки)." },
-                new[] { "set:voice", "Чинить голос сразу после скачивания", "Голос в версиях 0.9–0.10: сервер Kinetic отключён, из-за этого онлайн лагает. Программа меняет 3 файла версии, оригиналы остаются, вернуть можно на карточке." },
+                new[] { "set:voice", "Чинить старые версии сразу после скачивания", "Голос в 0.9–0.10 (сервер Kinetic отключён, онлайн лагает) и профиль из облака Kinetic поверх сейва. Меняются файлы версии, оригиналы остаются, вернуть можно на карточке. Без облака игра при запуске показывает окно об ошибке Unity — его закрывают кнопкой «Принять»." },
             };
             bool[] optOn = { StatsSyncWanted, SettingsFromMainWanted, DedupWanted, VoiceAutoWanted };
             Action[] optDo = { ToggleStatsSync, ToggleSettingsFromMain, ToggleDedup, ToggleVoiceAuto };

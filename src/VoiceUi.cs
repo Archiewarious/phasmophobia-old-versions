@@ -6,47 +6,54 @@ using System.Windows.Forms;
 
 namespace PhasmoLauncher
 {
-    /// <summary>The «Голос» row of the card, «Починить голос» / «Вернуть как было», the settings checkbox and the fix after a download.</summary>
+    /// <summary>
+    /// Fixes of a build's files on the card: «Голос» (Photon Voice) and «Профиль» (Kinetic's cloud profile), their buttons,
+    /// «Вернуть как было», the settings checkbox and the fixes right after a download.
+    /// </summary>
     public partial class MainForm
     {
+        enum FixOp { Voice, VoiceRevert, Profile, ProfileRevert, Auto }
+
         Dictionary<string, VoiceInfo> voices = new Dictionary<string, VoiceInfo>(StringComparer.OrdinalIgnoreCase);
-        string voiceBusy;            // version whose files are being changed now
-        bool voiceReverting;
+        Dictionary<string, ProfileInfo> profiles = new Dictionary<string, ProfileInfo>(StringComparer.OrdinalIgnoreCase);
+        string voiceBusy;            // version whose files are being changed now (voice, profile or both)
+        FixOp busyOp;
         int voiceDone, voiceTotal;
         string voiceAutoVersion;     // downloaded just now: fix it once the scan has looked at it
 
-        /// <summary>«Чинить голос сразу после скачивания», on by default (owner's decision 15.12.2026).</summary>
+        /// <summary>«Чинить старые версии сразу после скачивания», on by default (owner's decision 15.12.2026).</summary>
         bool VoiceAutoWanted { get { return settings.Get("settings", "voiceFix", "1") != "0"; } }
 
         void ToggleVoiceAuto() { Flip("voiceFix", VoiceAutoWanted); }
 
-        /// <summary>In the scan thread: interrupted fixes are finished (when no game runs), then each build is looked at (cached).</summary>
-        Dictionary<string, VoiceInfo> VoiceAll(List<BuildInfo> list)
+        /// <summary>In the scan thread: interrupted changes are finished (when no game runs), then each build is looked at.</summary>
+        Dictionary<string, VoiceInfo> FixesAll(List<BuildInfo> list, out Dictionary<string, ProfileInfo> prof)
         {
             Dictionary<string, VoiceInfo> r = new Dictionary<string, VoiceInfo>(StringComparer.OrdinalIgnoreCase);
+            prof = new Dictionary<string, ProfileInfo>(StringComparer.OrdinalIgnoreCase);
             if (readOnly) return r;
             bool idle = !Session.IsRunning();
             foreach (BuildInfo b in list)
             {
                 try
                 {
-                    if (idle) VoiceFix.Recover(b.Dir);
+                    if (idle) BuildPatch.Recover(b.Dir);
                     r[b.Version] = VoiceFix.Detect(b.Dir);
+                    prof[b.Version] = ProfileFix.Detect(b.Dir);
                 }
-                catch (Exception ex) { Log.Write("Голос " + b.Version + ": " + ex.Message); }
+                catch (Exception ex) { Log.Write("Файлы версии " + b.Version + ": " + ex.Message); }
             }
             return r;
         }
 
-        /// <summary>After a scan: the version downloaded just now gets its voice fixed without a question, if the checkbox is on.</summary>
+        /// <summary>After a scan: the version downloaded just now gets its fixes without a question, if the checkbox is on.</summary>
         void VoiceAfterScan()
         {
             if (voiceAutoVersion == null) return;
-            VoiceInfo vi;
             GameVersion v = Catalog.Find(voiceAutoVersion);
-            if (!voices.TryGetValue(voiceAutoVersion, out vi)) return;
+            if (!voices.ContainsKey(voiceAutoVersion) && !profiles.ContainsKey(voiceAutoVersion)) return;
             voiceAutoVersion = null;
-            if (v != null && vi.State == VoiceState.Original && VoiceAutoWanted) StartVoice(v, false, false);
+            if (v != null && VoiceAutoWanted && (VoiceNeeded(v) || ProfileNeeded(v))) StartFix(v, FixOp.Auto, false);
         }
 
         VoiceInfo VoiceOf(GameVersion v)
@@ -55,44 +62,71 @@ namespace PhasmoLauncher
             return v != null && voices.TryGetValue(v.Name, out vi) ? vi : null;
         }
 
+        ProfileInfo ProfileOf(GameVersion v)
+        {
+            ProfileInfo p;
+            return v != null && profiles.TryGetValue(v.Name, out p) ? p : null;
+        }
+
+        bool VoiceNeeded(GameVersion v) { VoiceInfo vi = VoiceOf(v); return vi != null && vi.State == VoiceState.Original; }
+        bool ProfileNeeded(GameVersion v) { ProfileInfo p = ProfileOf(v); return p != null && p.State == ProfileState.Original; }
+
         /// <summary>Why the files of v can't be changed now, or null.</summary>
         string VoiceBlocked(GameVersion v)
         {
-            if (sessionVersion != null || Session.IsRunning()) return "Сейчас идёт игра: голос можно починить после неё.";
-            if (SaveSwap.GameRunning()) return "Phasmophobia запущена: закройте её, потом чините голос.";
+            if (sessionVersion != null || Session.IsRunning()) return "Сейчас идёт игра: файлы версии можно менять после неё.";
+            if (SaveSwap.GameRunning()) return "Phasmophobia запущена: закройте её, потом меняйте файлы версии.";
             if (job != null && job.Version == v.Name) return "Версия ещё качается.";
             if (deleting != null) return "Сейчас удаляется версия: подождите, пока закончится.";
             if (updating) return "Идёт обновление программы.";
             return null;
         }
 
-        void StartVoice(GameVersion v, bool revert, bool ask)
+        const string UnityWindowNote = "При каждом запуске игра покажет окно «Failed to connect to Unity Gaming Services… invalid environment name». " +
+                                       "Нажмите «Принять» — дальше всё работает.";
+
+        string FixQuestion(GameVersion v, FixOp op)
+        {
+            switch (op)
+            {
+                case FixOp.Voice:
+                    int n = VoiceOf(v).FilesToFix().Count;
+                    string files = n == 1 ? "1 файл" : n + (n < 5 ? " файла" : " файлов");
+                    return "Сервер голоса Kinetic для " + v.Name + " отключён: игра каждые полторы секунды пытается к нему подключиться и подвисает. " +
+                           "Программа переключит голос на свой сервер.\n\nМеняет " + files + " этой версии, оригиналы остаются, вернуть можно кнопкой «Вернуть как было». " +
+                           "Голос слышен между теми, у кого версия починена так же.";
+                case FixOp.VoiceRevert:
+                    return "Вернуть файлы голоса версии " + v.Name + " как было?\n\nГолос снова пойдёт на сервер Kinetic, а он отключён: в онлайне вернутся подвисания раз в полторы секунды.";
+                case FixOp.Profile:
+                    return "В " + v.Name + " игра берёт уровень и престиж из облака Kinetic поверх сейва программы. Престиж выше 20 эта версия не знает: " +
+                           "у игроков в комнате не грузятся тип призрака и экран итогов. Программа отключит облако Kinetic в этой версии, профиль будет из сейва.\n\n" +
+                           "Меняет 1 файл этой версии, оригинал остаётся, вернуть можно кнопкой «Вернуть как было».\n\n" + UnityWindowNote;
+                default:
+                    return "Вернуть облако Kinetic в " + v.Name + "?\n\nИгра снова возьмёт уровень и престиж из облака поверх сейва, и с престижем выше 20 онлайн опять сломается.";
+            }
+        }
+
+        void StartFix(GameVersion v, FixOp op, bool ask)
         {
             if (readOnly || v == null || voiceBusy != null) return;
             BuildInfo b = BuildFor(v);
-            VoiceInfo vi = VoiceOf(v);
-            if (b == null || vi == null) return;
+            if (b == null) return;
             string why = VoiceBlocked(v);
             if (why != null) { if (ask) Ask.Info(this, why); return; }
             if (ask)
             {
-                int n = revert ? vi.Files().Count : vi.FilesToFix().Count;
-                string files = n == 1 ? "1 файл" : n + (n < 5 ? " файла" : " файлов");
-                string text = revert
-                    ? "Вернуть файлы версии " + v.Name + " как было?\n\nГолос снова пойдёт на сервер Kinetic, а он отключён: в онлайне вернутся подвисания раз в полторы секунды."
-                    : "Сервер голоса Kinetic для " + v.Name + " отключён: игра каждые полторы секунды пытается к нему подключиться и подвисает. " +
-                      "Программа переключит голос на свой сервер.\n\nМеняет " + files + " этой версии, оригиналы остаются, вернуть можно кнопкой «Вернуть как было». " +
-                      "Голос слышен между теми, у кого версия починена так же.";
-                if (Ask.Show(this, text, revert ? "Вернуть как было" : "Починить голос", "Отмена") != 0) return;
+                string button = op == FixOp.Voice ? "Починить голос" : op == FixOp.Profile ? "Отключить облако Kinetic" : "Вернуть как было";
+                if (Ask.Show(this, FixQuestion(v, op), button, "Отмена") != 0) return;
             }
-            if (doneVersion == v.Name) doneVersion = null;   // the card with the «Голос» row shows the progress instead of the after-game line
+            if (doneVersion == v.Name) doneVersion = null;   // the card with the rows shows the progress instead of the after-game line
             voiceBusy = v.Name;
-            voiceReverting = revert;
+            busyOp = op;
             voiceDone = 0;
             voiceTotal = 0;
             Invalidate();
             string dir = b.Dir, name = v.Name;
-            Func<string> blocked = delegate { return Session.IsRunning() ? "Сейчас идёт игра: голос можно починить после неё." : SaveSwap.GameRunning() ? "Phasmophobia запущена." : null; };
+            bool doVoice = op == FixOp.Voice || op == FixOp.Auto && VoiceNeeded(v), doProfile = op == FixOp.Profile || op == FixOp.Auto && ProfileNeeded(v);
+            Func<string> blocked = delegate { return Session.IsRunning() ? "Сейчас идёт игра: файлы версии можно менять после неё." : SaveSwap.GameRunning() ? "Phasmophobia запущена." : null; };
             Action<int, int> progress = delegate (int done, int total)
             {
                 try { BeginInvoke(new MethodInvoker(delegate { voiceDone = done; voiceTotal = total; Invalidate(); })); }
@@ -100,25 +134,38 @@ namespace PhasmoLauncher
             };
             Thread t = new Thread(delegate ()
             {
-                VoiceInfo after = null;
-                string error = null;
-                try { after = revert ? VoiceFix.Revert(dir, blocked, progress) : VoiceFix.Fix(dir, blocked, progress); }
-                catch (InvalidOperationException ex) { error = ex.Message; }
-                catch (Exception ex) { error = ex.Message; Log.Write("Голос " + name + ": " + ex); }
-                if (after == null)
+                List<string> errors = new List<string>(), done = new List<string>();
+                Action<string, Action> step = delegate (string what, Action a)
                 {
-                    try { after = VoiceFix.Detect(dir); }
-                    catch (Exception) { }
-                }
+                    try { a(); done.Add(what); }
+                    catch (InvalidOperationException ex) { errors.Add(what + ": " + ex.Message); }
+                    catch (Exception ex) { errors.Add(what + ": " + ex.Message); Log.Write(what + " " + name + ": " + ex); }
+                };
+                if (op == FixOp.VoiceRevert) step("голос", delegate { VoiceFix.Revert(dir, blocked, progress); });
+                if (op == FixOp.ProfileRevert) step("профиль", delegate { ProfileFix.Revert(dir, blocked, progress); });
+                if (doVoice) step("голос", delegate { VoiceFix.Fix(dir, blocked, progress); });
+                if (doProfile) step("профиль", delegate { ProfileFix.Fix(dir, blocked, progress); });
+                VoiceInfo vAfter = null;
+                ProfileInfo pAfter = null;
+                try { vAfter = VoiceFix.Detect(dir); pAfter = ProfileFix.Detect(dir); }
+                catch (Exception ex) { Log.Write("Файлы версии " + name + ": " + ex.Message); }
                 try
                 {
                     BeginInvoke(new MethodInvoker(delegate
                     {
                         voiceBusy = null;
-                        if (after != null) voices[name] = after;
-                        if (error != null) ShowNotice((revert ? "Вернуть файлы " : "Починить голос в ") + name + " не получилось: " + error, true);
-                        else if (after != null && after.State == VoiceState.Fixed) ShowNotice("Голос в " + name + " идёт через сервер лаунчера. Оригиналы файлов лежат рядом, вернуть можно на карточке.", false);
+                        if (vAfter != null) voices[name] = vAfter;
+                        if (pAfter != null) profiles[name] = pAfter;
+                        bool revert = op == FixOp.VoiceRevert || op == FixOp.ProfileRevert;
+                        if (errors.Count > 0) ShowNotice("Не получилось (" + name + "): " + string.Join("; ", errors.ToArray()), true);
                         else if (revert) ShowNotice("Файлы " + name + " снова как были.", false);
+                        else if (done.Count > 0)
+                        {
+                            List<string> s = new List<string>();
+                            if (done.Contains("голос")) s.Add("голос идёт через сервер лаунчера");
+                            if (done.Contains("профиль")) s.Add("профиль берётся из сейва программы (при запуске нажмите «Принять» в окне об ошибке Unity)");
+                            ShowNotice(name + ": " + string.Join(", ", s.ToArray()) + ". Оригиналы файлов лежат рядом, вернуть можно на карточке.", false);
+                        }
                         Invalidate();
                     }));
                 }
@@ -128,57 +175,100 @@ namespace PhasmoLauncher
             t.Start();
         }
 
-        /// <summary>
-        /// The «Голос» row under the card facts: state, then «Починить голос» or «Вернуть как было».
-        /// Returns the height used (0: no row, the version has no Photon Voice).
-        /// </summary>
-        float PaintVoiceRow(Canvas c, GameVersion v, float x, float y, float w)
+        /// <summary>A row of the card about a fix: name, state, and a button (or a link) right after the text.</summary>
+        sealed class FixRow
         {
-            VoiceInfo vi = VoiceOf(v);
-            bool busy = voiceBusy != null && voiceBusy == v.Name;
-            if (vi == null || vi.State == VoiceState.None) return 0;
-            string text;
-            switch (vi.State)
-            {
-                case VoiceState.Original: text = "сервер Kinetic отключён, из-за этого лаги"; break;
-                case VoiceState.Fixed: text = "через сервер лаунчера"; break;
-                default: text = "эта версия устроена иначе, не трогаю"; break;
-            }
-            if (busy)
-                text = (voiceReverting ? "возвращаю файлы…" : "исправляю файлы…") +
-                       (voiceTotal > 0 ? " " + Math.Min(voiceDone + 1, voiceTotal) + " из " + voiceTotal : "");
-            Font ff = Th.F(Face.Body, 14, 400);
-            Label(c, "Голос", Th.Text3, x, y + 10);
-            c.Fit(text, ff, vi.State == VoiceState.Original && !busy ? Th.Warn : Th.Text, x + 96, y + 10, w - 96);
-            float h = 22;
-            if (busy) return h;
-            GameVersion fv = v;
+            public string Name, Text, Id, Action;
+            public bool Warn, AsLink;
+            public System.Action Click;
+            public float H { get { return Action != null && !AsLink ? 30 : 22; } }
+        }
+
+        /// <summary>«Голос» and «Профиль» rows of a downloaded version (none for what it doesn't have).</summary>
+        List<FixRow> FixRows(GameVersion v)
+        {
+            List<FixRow> rows = new List<FixRow>();
             bool can = sessionVersion == null && voiceBusy == null && deleting != v.Name && !cloudBusy;
-            if (vi.State == VoiceState.Original)
+            bool busy = voiceBusy != null && voiceBusy == v.Name;
+            string count = voiceTotal > 1 ? " " + Math.Min(voiceDone + 1, voiceTotal) + " из " + voiceTotal : "";
+            GameVersion fv = v;
+
+            VoiceInfo vi = VoiceOf(v);
+            if (vi != null && vi.State != VoiceState.None)
             {
-                BtnLeft(c, "voice:fix", x + 96, y + h + 4, 36, "Починить голос", can ? Kind.Ghost : Kind.Disabled, Ico.None, delegate { StartVoice(fv, false, true); });
-                h += 4 + 36;
+                FixRow r = new FixRow { Name = "Голос", Id = "voice" };
+                bool mine = busy && (busyOp == FixOp.Voice || busyOp == FixOp.VoiceRevert || busyOp == FixOp.Auto && vi.State == VoiceState.Original);
+                if (mine) r.Text = (busyOp == FixOp.VoiceRevert ? "возвращаю файлы…" : "исправляю файлы…") + count;
+                else if (vi.State == VoiceState.Original)
+                {
+                    r.Text = "сервер Kinetic отключён, из-за этого лаги";
+                    r.Warn = true;
+                    r.Action = "Починить голос";
+                    r.Click = delegate { StartFix(fv, FixOp.Voice, true); };
+                }
+                else if (vi.State == VoiceState.Fixed)
+                {
+                    r.Text = "через сервер лаунчера";
+                    if (can) { r.Action = "Вернуть как было"; r.AsLink = true; r.Click = delegate { StartFix(fv, FixOp.VoiceRevert, true); }; }
+                }
+                else r.Text = "эта версия устроена иначе, не трогаю";
+                rows.Add(r);
             }
-            else if (vi.State == VoiceState.Fixed && can)
+
+            ProfileInfo pi = ProfileOf(v);
+            if (pi != null && pi.State != ProfileState.None)
             {
-                Link(c, "voice:revert", x + 96, y + h + 11, "Вернуть как было", delegate { StartVoice(fv, true, true); });
-                h += 22;
+                FixRow r = new FixRow { Name = "Профиль", Id = "profile" };
+                bool mine = busy && (busyOp == FixOp.Profile || busyOp == FixOp.ProfileRevert || busyOp == FixOp.Auto && pi.State == ProfileState.Original);
+                if (mine) r.Text = busyOp == FixOp.ProfileRevert ? "возвращаю файл…" : "меняю файл…";
+                else if (pi.State == ProfileState.Original)
+                {
+                    r.Text = "из облака Kinetic поверх сейва";
+                    r.Warn = true;
+                    r.Action = "Отключить облако Kinetic";
+                    r.Click = delegate { StartFix(fv, FixOp.Profile, true); };
+                }
+                else if (pi.State == ProfileState.Fixed)
+                {
+                    r.Text = "из сейва программы · окно Unity при запуске: «Принять»";
+                    if (can) { r.Action = "Вернуть как было"; r.AsLink = true; r.Click = delegate { StartFix(fv, FixOp.ProfileRevert, true); }; }
+                }
+                else r.Text = "эта версия устроена иначе, не трогаю";
+                rows.Add(r);
             }
-            return h;
+            foreach (FixRow r in rows)
+                if (r.Action != null && !r.AsLink && !can) r.Click = null;   // shown, disabled
+            return rows;
+        }
+
+        float PaintFixRow(Canvas c, FixRow r, float x, float y, float w)
+        {
+            Font ff = Th.F(Face.Body, 14, 400);
+            float cy = y + r.H / 2 - 1;
+            Label(c, r.Name, Th.Text3, x, cy);
+            float aw = r.Action == null ? 0 : (r.AsLink ? LinkW(c, r.Action) : BtnW(c, r.Action, 28, Ico.None)) + 14;
+            float tw = Math.Min(c.W(r.Text, ff), w - 96 - aw);
+            c.Fit(r.Text, ff, r.Warn ? Th.Warn : Th.Text, x + 96, cy, tw);
+            float ax = x + 96 + tw + 14;
+            if (r.Action == null) return r.H;
+            if (r.AsLink) Link(c, r.Id + ":revert", ax, cy, r.Action, r.Click);
+            else BtnLeft(c, r.Id + ":fix", ax, y + 1, 28, r.Action, r.Click != null ? Kind.Ghost : Kind.Disabled, Ico.None, r.Click);
+            return r.H;
         }
 
         /// <summary>After a game whose log says Kinetic's voice server is gone: «Починить голос» as a link under the line above the card.</summary>
         bool VoiceLinkAfterGame(GameVersion v)
         {
             SessionRecord r = readOnly ? previewRecord : doneRecord;
-            VoiceInfo vi = VoiceOf(v);
             string voice;
             return v != null && doneVersion == v.Name && r != null && r.Version == v.Name && r.Extra.TryGetValue("voice", out voice) && voice == "archived"
-                && vi != null && vi.State == VoiceState.Original && voiceBusy == null && sessionVersion == null;
+                && VoiceNeeded(v) && voiceBusy == null && sessionVersion == null;
         }
 
-        /// <summary>Preview (screenshots): a made-up voice state for the version.</summary>
-        void PreviewVoice(string version, VoiceState state, bool busy)
+        void StartVoice(GameVersion v, bool revert, bool ask) { StartFix(v, revert ? FixOp.VoiceRevert : FixOp.Voice, ask); }
+
+        /// <summary>Preview (screenshots): made-up voice and profile states for the version.</summary>
+        void PreviewVoice(string version, VoiceState state, bool busy, ProfileState profile = ProfileState.None)
         {
             VoiceInfo vi = new VoiceInfo();
             vi.State = state;
@@ -192,7 +282,10 @@ namespace PhasmoLauncher
                 vi.Places.Add(p);
             }
             voices[version] = vi;
-            if (busy) { voiceBusy = version; voiceReverting = false; voiceDone = 1; voiceTotal = 3; }
+            ProfileInfo pi = new ProfileInfo();
+            pi.State = profile;
+            profiles[version] = pi;
+            if (busy) { voiceBusy = version; busyOp = FixOp.Voice; voiceDone = 1; voiceTotal = 3; }
         }
     }
 }

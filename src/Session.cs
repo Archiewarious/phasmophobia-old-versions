@@ -112,7 +112,7 @@ namespace PhasmoLauncher
 
                     string exe = System.IO.Path.Combine(build, "Phasmophobia.exe");
                     if (!File.Exists(exe)) { Error("Нет файла " + exe); return 5; }
-                    string voice = VoiceFix.BeforeLaunch(build);
+                    string voice = BuildPatch.BeforeLaunch(build);
                     if (voice != null) { Error(voice); return 14; }
 
                     SteamEnv env = SteamEnv.Detect();
@@ -235,7 +235,7 @@ namespace PhasmoLauncher
                         if (CloudBack.IsRunning()) { Error("Steam ещё перезапускается после прошлой игры. Подождите 1–2 минуты."); return 8; }
                         string oldExe = System.IO.Path.Combine(req.Build, "Phasmophobia.exe");
                         if (!File.Exists(oldExe)) { Error("Нет файла " + oldExe); return 5; }
-                        string voice = VoiceFix.BeforeLaunch(req.Build);
+                        string voice = BuildPatch.BeforeLaunch(req.Build);
                         if (voice != null) { Error(voice); return 14; }
                         SteamEnv env = SteamEnv.Detect();
                         if (env.CloudEnabled != false)

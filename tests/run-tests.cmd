@@ -11,7 +11,7 @@ set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 "%CSC%" /nologo /target:exe /platform:anycpu /warn:4 /warnaserror+ /codepage:65001 /out:bin\Tests.exe ^
   /r:bin\PhasmoLauncher.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  Tests.cs TestsSave.cs TestsVoice.cs TestsSteam.cs
+  Tests.cs TestsSave.cs TestsVoice.cs TestsSteam.cs TestsProfile.cs
 if errorlevel 1 exit /b 1
 rem two game stubs (no window) for the end-to-end session and shim tests
 if not exist bin\stub-old mkdir bin\stub-old
