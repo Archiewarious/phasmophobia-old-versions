@@ -4,9 +4,9 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("PhasmoLauncher")]
 [assembly: System.Reflection.AssemblyDescription("Старые версии Phasmophobia со своим сейвом для каждой версии")]
-[assembly: System.Reflection.AssemblyVersion("0.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("0.2.1")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.3.0")]
 [assembly: System.Reflection.AssemblyProduct("Phasmophobia Old Versions Launcher")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 archiewarious, MIT License")]
 
