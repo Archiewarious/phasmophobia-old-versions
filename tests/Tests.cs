@@ -53,6 +53,7 @@ static partial class Tests
             else if (args[i] == "--save-source" && i + 1 < args.Length) saveSource = args[++i];
             else if (args[i] == "--screenshots" && i + 1 < args.Length) screenshots = args[++i];
             else if (args[i] == "--only" && i + 1 < args.Length) only = args[++i];
+            else if (args[i] == "--voice-source" && i + 1 < args.Length) voiceSource = args[++i];
         }
         if (saveSource == null) saveSource = NewestBackup(Path.Combine(phasmo, "save-backups"));
         Console.WriteLine("Рабочая папка: " + work);
@@ -73,6 +74,7 @@ static partial class Tests
         Run("Steam: готовность после запуска по его логам", TestSteamReadyLogs);
         Run("registry.txt: все типы значений туда и обратно, порча файла", TestRegFile);
         RunSaveTests();
+        RunVoiceTests();
         Run("Сейв версии: туда и обратно, два сейва одной версии", TestRoundTrip);
         Run("Сейв версии: обрыв в каждой точке подмены (с настройками и пустой)", TestSwapInterrupts);
         Run("Сейв версии: обрыв в каждой точке возврата", TestReturnInterrupts);
@@ -2193,6 +2195,11 @@ static partial class Tests
         new[] { "delete-ask-saves", "0.8.1.7", "9-удаление-1-вопрос-с-сейвами" },
         new[] { "deleting", "0.8.1.7", "9-удаление-2-идёт" },
         new[] { "deleted", "0.8.1.7", "9-удаление-3-готово" },
+        new[] { "voice-original", "0.9.3.1", "10-голос-1-сервер-kinetic" },
+        new[] { "voice-busy", "0.9.3.1", "10-голос-2-исправляю" },
+        new[] { "voice-fixed", "0.9.3.1", "10-голос-3-исправлено" },
+        new[] { "voice-unknown", "0.9.3.1", "10-голос-4-устроено-иначе" },
+        new[] { "voice-played", "0.9.3.1", "10-голос-5-после-игры" },
     };
 
     static void Screenshots(string dir)

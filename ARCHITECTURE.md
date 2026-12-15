@@ -83,7 +83,9 @@ On every drive that holds builds:
 <Steam library>\PhasmoLauncher\            or X:\PhasmoLauncher if the drive has no Steam library
   library.ini                              marker: builds are found again even after a Windows reinstall
   builds\0.16.1.2\                         the build plus build.ini (version, manifest, size, download date;
-                                           [save]: the save generation found in the code, cached; [dedup]: hard-link pass done, own bytes)
+                                           [save]: the save generation found in the code, cached; [dedup]: hard-link pass done, own bytes;
+                                           [voice]: voice technology, state and places, cached, section 17)
+                                           voice.ini: an unfinished voice fix or undo; no file = none (section 17)
   _download\                               Steam writes here during a download
 ```
 
@@ -457,6 +459,8 @@ What is covered:
 13. **Screenshots** of every screen, for visual review.
 14. **Save formats (0.2).** ES3 and `saveData.txt` encrypt and decrypt byte for byte (a real save is read from `--save-source`, never copied into the repository); point edits keep the rest of the text; a repeated key is refused. The generation is found from build strings on synthetic builds and, read-only, on the downloaded ones (0.8.1.7: D, 36 of 38 counters, exactly six unknown ghosts). Fit, «Мой сейв» and the templates «666», «0 (бомж)», «Свой» for B–E (with an interruption before the final rename), «Мой сейв» built again before a launch, the game's result kept in «Мой сейв + прогресс» (also after a broken session), the limits of «Свой», the statistics transfer with interruptions at the journal and after the write and a foreign change, settings from the current version, the game log and the error report (no personal data, at most 3500 characters), returning a backup with interruptions, updates without network, online status and hard links.
 
+15. **Voice (17).** The SerializedFile reader on files the test writes itself: formats 21 and 22, with and without typetree, a short or cut file is a `FormatException`. Finding the places in a build shaped like 0.9.3.1 (next to an unrelated MonoBehaviour that also ends with 1,1,1,1), the `build.ini` cache, no `PunVoiceClient` → no row, Steam's install never looked at. «Устроено иначе» (an unknown AppId, two ServerSettings, no `usePunAuthValues` in the code, a field not 0/1) changes nothing. The fix gives exactly the bytes computed by the test, keeps a hard link of another build on the original, a second fix does nothing, the undo is byte for byte; a part-fixed build, a leftover `.orig-voice`, a forged original. An interruption at every point of the fix and of the undo, recovery twice: every file wholly original or wholly fixed, then the operation finishes. No free space, a game, a folder outside `builds`, the mutex held by another fix. The game log signs; the hard-link pass leaves `.orig-voice` alone. With `--voice-source <build>` a real build is read (only read) and must give the three places of the table.
+
 The tests need the version table and a save backup. By default they are looked up one folder above the repository; the paths can be passed as `--table` and `--save-source`.
 
 ## 13. Verified in practice
@@ -549,6 +553,62 @@ The backups window shows level, prestige and money from `SaveFile.txt` inside ea
 ### 16.9 Identical files once
 
 After a scan, in the background with low disk priority, each build of the launcher's `builds` folders gets one pass: a file with the same relative path and size in another build on the same drive is compared byte by byte, and if equal, a hard link to it is created under a temporary name and moved over the file with one rename. Steam's own install is never linked: if Steam patches a file in place during an update, a linked old version would change with it. Off by default until it is checked on real downloads (0.8.1.7 and 0.21.0.1 share 4.49 GB byte for byte, mostly voice recognition models). «Удалить версию» counts only files with one name as freed; the card shows "своих N ГБ". Settings checkbox, off by default.
+
+## 17. Voice in old versions
+
+Versions on Photon Voice connect to Kinetic's voice application, which Photon has archived: the server answers `ApplicationArchived`, the client reconnects every ~1.5 s and the main thread freezes for ~1 s on every attempt, so a room lags. A fix by hand on 0.9.3.1 (15.12.2026) removed the lags. «Починить голос» does the same two edits:
+
+1. `resources.assets`, ScriptableObject `PhotonServerSettings`: the voice AppId → the launcher's Photon Voice application (`VoiceFix.OurAppId`, one for everyone, owner's decision 15.12.2026; free plan, 20 concurrent users).
+2. Every MonoBehaviour `PunVoiceClient` (in 0.9.x in `level1` and `level13`): `usePunAuthValues` 1 → 0. Otherwise voice sends Steam authentication, which the new application doesn't have ("Authentication type not supported").
+
+### Finding the places
+
+`UnityFiles.cs` reads SerializedFile metadata, formats 17–22, little-endian: the header (format 22 has 64-bit sizes), the type table (`classID`, `scriptTypeIndex`; a typetree is skipped if present), the object table, script references and external files. Objects are read on request; nothing is written. A damaged or unknown file is a `FormatException`.
+
+`VoiceFix.Scan(Phasmophobia_Data)`:
+1. The code (`global-metadata.dat`, or the dlls in `Managed` for Mono) must contain the identifier `PunVoiceClient`; otherwise the version has another voice (Vivox, Dissonance) and the card has no row. Namespaces are no sign: 0.9.0.0 has `Unity.Services.Vivox.*` while its voice is Photon.
+2. `globalgamemanagers.assets` → MonoScripts (≈4000 small objects) → the `pathID`s of `Photon.Voice.PUN.PunVoiceClient` and `Photon.Pun.ServerSettings`.
+3. `levelN`, `sharedassetsN.assets`, `resources.assets`: a MonoBehaviour's type names its script reference (file index + path id into `globalgamemanagers.assets`), so only the found objects are read.
+4. **ServerSettings**: exactly one object, `m_Name = "PhotonServerSettings"`; after the name a GUID (Realtime), then GUIDs or empty strings, then the first other string (AppVersion). The voice AppId is the last GUID before AppVersion (there are four AppId strings in 0.9.x — Realtime, Fusion, Chat, Voice — and another PUN may lack Fusion, so the position by count is not trusted). It must be a known Kinetic AppId (`KineticAppIds`) or ours.
+5. **PunVoiceClient**: the code has `usePunAuthValues`; the last four int32 of each object (AutoConnectAndJoin, AutoLeaveAndDisconnect, usePunAppSettings, usePunAuthValues) are 0 or 1.
+6. Anything that doesn't match: «эта версия устроена иначе, не трогаю», with the reason in `log.txt`, and nothing is changed.
+
+Result: `None` (no row), `Original` (some place still Kinetic's), `Fixed`, `Unknown`. Places are file, `pathID`, offset. `Detect(build)` caches them in `build.ini` `[voice]` with the size and time of `globalgamemanagers.assets` and of the files with places; it runs in the background scan (0.5–1 s per build the first time) and only for the launcher's own builds.
+
+Checked on the real builds (read only): 0.9.0.0 — `resources.assets` @0x16ea82d0, `level1` @0x654fab8, `level13` @0x328eb68; 0.9.3.1 — `resources.assets` @0xab77348, `level1` @0x3acaf38, `level13` @0x3946fd0, the same bytes the fix by hand changed.
+
+### Changing the files
+
+A source file is never opened for writing. For each file with places to change:
+1. copy to `<file>.voice-tmp` (same folder, same drive), flushed;
+2. the edit in the copy: 36 bytes of the AppId (same length, nothing moves) or the 4 bytes of `usePunAuthValues`;
+3. the copy is parsed again (every object at its offset, the new values in place) and compared with the original byte by byte: only the edited bytes may differ;
+4. `<file>` → `<file>.orig-voice`, `<file>.voice-tmp` → `<file>` (two renames).
+
+A hard link of another build to the original (16.9) keeps pointing at the untouched original, now named `.orig-voice`. The name is the one of the manual fix, so a build fixed by hand is recognised as fixed and can be undone.
+
+**«Вернуть как было»**: `.orig-voice` files are checked first (same size; at each place the original value, or the same value as now for a place the version already had right; at least one original), then `<file>` → `<file>.voice-del`, `<file>.orig-voice` → `<file>`, `.voice-del` deleted.
+
+**Journal** `voice.ini` in the build folder (`op=fix|revert`, the files), written before the first copy. Recovery (window scan, `Fix`/`Revert` themselves, and `Session.BeforeLaunch` of that build):
+- fix: a file already renamed to `.orig-voice` with its `.voice-tmp` present gets the copy under its name (the copy was verified before the first rename); a file still in place loses its unfinished `.voice-tmp`;
+- revert: a file renamed to `.voice-del` gets `.orig-voice` back under its name; then `.voice-del` goes.
+
+Every file ends wholly original or wholly edited. A half-fixed build shows «Починить голос» again, which does the rest.
+
+**Locks and refusals.** `Fix` and `Revert` hold the mutex `PhasmoLauncher.Voice`; the window doesn't start them during a game, a session, a download or a deletion of that version, and while a Phasmophobia process exists. A session or the Steam shim launching a build while the mutex is held refuses (exit code 14); the window disables Play and «Удалить версию» for the version being changed. The hard-link pass stops while the mutex is held and never links `*.orig-voice`, `*.voice-tmp`, `*.voice-del`. Not enough free space for copies of the files (+64 MB) — nothing starts. A leftover `.orig-voice` next to a file still to fix — nothing starts. Steam's own install is never changed: only builds in `<root>\PhasmoLauncher\builds\`.
+
+### Window
+
+- The card of a downloaded version, under «Онлайн», a «Голос» row: «сервер Kinetic отключён, из-за этого лаги» + «Починить голос» (with a confirmation: «Меняет N файла этой версии, оригиналы остаются, вернуть можно кнопкой»), «через сервер лаунчера» + «Вернуть как было», «исправляю файлы… 2 из 3», «эта версия устроена иначе, не трогаю». No row for other voice technologies.
+- Settings: «Чинить голос сразу после скачивания», on by default (`[settings] voiceFix`). After a download finishes and the scan has looked at the build, an `Original` build is fixed without a question.
+- After a game, `GameLog` looks for `ApplicationArchived` / `Operation 230` (Kinetic's server) and `MaxCcuReached` (the launcher's server is full); the line above the card says so. After a game the card shows no fact rows (the line needs the room), so «Починить голос» is a link under that line, like «Отчёт об ошибке»; pressing it brings the card with the «Голос» row back to show the progress.
+
+### Risks
+
+- The free Photon plan holds 20 concurrent connections. Above that new players are refused and the reconnect loop with lags may come back; then a per-user AppId and a "turn voice off" mode (`AutoConnectAndJoin` 1 → 0) are the next step.
+- The AppId is public (in the code and the exe): anyone can spend its limit.
+- Only 0.9.0.0 and 0.9.3.1 are checked. Other 0.9.x–0.10.0.0 and 2020 – July 2021 builds are not: the code looks at the files, not at a version list, and a build that looks different gets «не трогаю».
+- Voice between two players on the fixed build is not checked yet.
 
 ## Sources
 

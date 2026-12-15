@@ -112,6 +112,8 @@ namespace PhasmoLauncher
 
                     string exe = System.IO.Path.Combine(build, "Phasmophobia.exe");
                     if (!File.Exists(exe)) { Error("Нет файла " + exe); return 5; }
+                    string voice = VoiceFix.BeforeLaunch(build);
+                    if (voice != null) { Error(voice); return 14; }
 
                     SteamEnv env = SteamEnv.Detect();
                     if (env.CloudEnabled != false)
@@ -233,6 +235,8 @@ namespace PhasmoLauncher
                         if (CloudBack.IsRunning()) { Error("Steam ещё перезапускается после прошлой игры. Подождите 1–2 минуты."); return 8; }
                         string oldExe = System.IO.Path.Combine(req.Build, "Phasmophobia.exe");
                         if (!File.Exists(oldExe)) { Error("Нет файла " + oldExe); return 5; }
+                        string voice = VoiceFix.BeforeLaunch(req.Build);
+                        if (voice != null) { Error(voice); return 14; }
                         SteamEnv env = SteamEnv.Detect();
                         if (env.CloudEnabled != false)
                         {
@@ -404,6 +408,8 @@ namespace PhasmoLauncher
                     if (online.Length > 0) rec.Extra["online"] = online;
                     if (g.Gpu != null) rec.Extra["gpu"] = g.Gpu;
                     if (g.ErrorCount > 0) rec.Extra["errors"] = g.ErrorCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (g.VoiceArchived) rec.Extra["voice"] = "archived";
+                    else if (g.VoiceFull) rec.Extra["voice"] = "full";
                     OnlineStatus.RecordOwn(L.DataDir, version, g, DateTime.Now);
                 }
                 string problem = GameLog.Problem(g, rec.Extra.ContainsKey("crash"), rec.ExitCode);

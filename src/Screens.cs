@@ -996,7 +996,9 @@ namespace PhasmoLauncher
                     y += 22;
                     any = true;
                 }
-                if (any) y += 14;
+                float vh = PaintVoiceRow(c, v, x, y, w);
+                y += vh;
+                if (any || vh > 0) y += 14;
             }
 
             string size, save;
@@ -1046,7 +1048,7 @@ namespace PhasmoLauncher
             {
                 text = del ? "Удаляю" + DeletePercent(" ") : cloudHere ? "Выключаю облако…" : "Играть";
                 icon = del || cloudHere ? Ico.None : Ico.Play;
-                kind = busy || del || cloudHere ? Kind.Disabled : Kind.Primary;
+                kind = busy || del || cloudHere || voiceBusy == v.Name ? Kind.Disabled : Kind.Primary;
                 note = "";
                 if (busy) first = "Сейчас идёт игра " + sessionVersion + ".";
                 else if (cloudHere)
@@ -1117,7 +1119,9 @@ namespace PhasmoLauncher
                 c.Circle(x + 3, wy + 9.75f, 2.5f, top ? (firstWarn ? Th.Err : Th.Accent) : Th.Warn);
                 c.Para(s, wf, top ? Th.Text : Th.Text2, x + 14, wy, w - 14, 19.5f);
                 wy += hh + 4;
-                if (top && firstReport) Link(c, "pane:report", x + 14, upper - 16 - 11, "Отчёт об ошибке", OpenReport);   // left of «Открыть папку»
+                float lx = x + 14;
+                if (top && firstReport) lx += Link(c, "pane:report", lx, upper - 16 - 11, "Отчёт об ошибке", OpenReport) + 20;   // left of «Открыть папку»
+                if (top && VoiceLinkAfterGame(v)) { GameVersion fv = v; Link(c, "voice:fix", lx, upper - 16 - 11, "Починить голос", delegate { StartVoice(fv, false, true); }); }
             }
         }
 
@@ -1643,9 +1647,10 @@ namespace PhasmoLauncher
                 new[] { "set:stats", "Переносить статистику в актуальную версию", "Смерти, фото, призраки и карты из старой версии 0.7+ прибавляются к основному сейву, перед этим — резервная копия." },
                 new[] { "set:carry", "Брать звук, мышь, микрофон и экран из актуальной", "Если поменять их в старой версии, при следующем запуске вернутся как в актуальной. Графика у каждого сейва своя." },
                 new[] { "set:dedup", "Хранить одинаковые файлы версий один раз", "Одинаковые файлы скачанных версий на одном диске занимают место один раз (жёсткие ссылки)." },
+                new[] { "set:voice", "Чинить голос сразу после скачивания", "Голос в версиях 0.9–0.10: сервер Kinetic отключён, из-за этого онлайн лагает. Программа меняет 3 файла версии, оригиналы остаются, вернуть можно на карточке." },
             };
-            bool[] optOn = { StatsSyncWanted, SettingsFromMainWanted, DedupWanted };
-            Action[] optDo = { ToggleStatsSync, ToggleSettingsFromMain, ToggleDedup };
+            bool[] optOn = { StatsSyncWanted, SettingsFromMainWanted, DedupWanted, VoiceAutoWanted };
+            Action[] optDo = { ToggleStatsSync, ToggleSettingsFromMain, ToggleDedup, ToggleVoiceAuto };
             float s4h = 0;
             foreach (string[] o in opts) s4h += 21 + 2 + c.ParaH(o[2], f13, iw - 28, 19.5f) + 12;
             s4h -= 12;

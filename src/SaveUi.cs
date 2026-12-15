@@ -546,6 +546,10 @@ namespace PhasmoLauncher
                 string st;
                 if (r.Extra.TryGetValue("stats", out st)) s += " " + st + ".";
                 if (r.Result != "ok" && r.Error != null) { s += " Ошибка сеанса: " + r.Error; warn = true; }
+                string voice;
+                if (r.Extra.TryGetValue("voice", out voice))
+                    s += voice == "archived" ? " Голос не подключился: сервер Kinetic отключён — нажмите «Починить голос»."
+                        : " Сервер голоса лаунчера переполнен, голос мог не подключиться.";
             }
             if (GenOf(v) == SaveGen.E) s += " Облако аккаунта обновится, когда запустишь актуальную версию.";
             return s;

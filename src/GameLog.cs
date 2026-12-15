@@ -18,6 +18,8 @@ namespace PhasmoLauncher
         public string Rejected;         // HACKER DETECTED / Hacked Level: the line
         public bool FromCloud;          // RevertToCloudBackup / Successfully reverted to backup
         public string Gpu;              // Renderer: ... of Direct3D
+        public bool VoiceArchived;      // ApplicationArchived / Operation 230: Kinetic's voice server is gone («Починить голос»)
+        public bool VoiceFull;          // MaxCcuReached: the launcher's voice server is full
         public readonly List<string> Errors = new List<string>();   // "XException: text | stack 1 | stack 2 (×N)"
         public int ErrorCount;
 
@@ -60,6 +62,9 @@ namespace PhasmoLauncher
                     r.Rejected = Clip(l.Trim(), 160);
                 if (l.IndexOf("RevertToCloudBackup", StringComparison.Ordinal) >= 0 || l.IndexOf("Successfully reverted to backup", StringComparison.Ordinal) >= 0)
                     r.FromCloud = true;
+                if (l.IndexOf("ApplicationArchived", StringComparison.Ordinal) >= 0 || l.IndexOf("Operation 230", StringComparison.Ordinal) >= 0)
+                    r.VoiceArchived = true;
+                if (l.IndexOf("MaxCcuReached", StringComparison.Ordinal) >= 0) r.VoiceFull = true;
                 if (r.Gpu == null && l.TrimStart().StartsWith("Renderer:", StringComparison.Ordinal))
                     r.Gpu = Clip(l.Trim().Substring("Renderer:".Length).Trim(), 80);
                 if (ExceptionLine.IsMatch(l.Trim()))

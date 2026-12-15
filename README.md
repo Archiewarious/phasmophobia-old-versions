@@ -70,12 +70,23 @@ If Steam Cloud is on for Phasmophobia, Steam would upload the old version's save
 
 If the checkbox under the Play button («Автоматически возвращать актуальную версию и облако Steam», "Automatically restore the current version and Steam Cloud") is on, the launcher restarts Steam the same way after the game and turns the cloud back on.
 
+## Voice chat in 0.9–0.10
+
+Versions on Photon Voice (0.9.0.0 and 0.9.3.1 are checked) connect voice chat to Kinetic's voice server, which has been shut down. The game retries every 1.5 seconds and freezes for about a second each time, so online play lags. The version card shows «Голос: сервер Kinetic отключён» (Voice: Kinetic's server is off) with a «Починить голос» (Fix voice) button.
+
+- It changes 3 files of that version (`resources.assets`, `level1`, `level13`): the voice server's AppId and one setting that asks for Steam authentication. The originals stay next to them as `*.orig-voice`, so the version takes about 310 MB more.
+- «Вернуть как было» (Undo) on the card puts the originals back.
+- Voice goes through the launcher's own Photon Voice application: the free plan allows 20 players online at once. Voice works between players whose versions are fixed the same way.
+- With «Чинить голос сразу после скачивания» (Fix voice right after download) in Settings, on by default, a newly downloaded version is fixed without asking.
+- A version whose files look different is not touched («эта версия устроена иначе, не трогаю»). The current Steam version is never touched.
+
 ## How to undo everything
 
 - **Steam Cloud.** «Настройки» (Settings) → «Облако Steam для Phasmophobia» → «Включить» (Turn on). Or in Steam itself: Library → Phasmophobia → Properties → General → Steam Cloud.
 - **Main save.** It always comes back on its own after the game or on the launcher's next start. Copies are in `AppData\LocalLow\PhasmoLauncher\backups`.
 - **Launch through Steam** (if you turned it on in Settings). Click «Выключить» (Turn off) in the same place and clear the line in Steam: Phasmophobia → Properties → General → Launch Options. Then delete the `<Steam folder>\PhasmoLauncher` folder.
 - **Statistics in the main save.** Settings → «Резервные копии» → «Вернуть» (Restore) on the copy named «перед статистикой из …».
+- **Voice fix.** «Вернуть как было» (Undo) under «Голос» on the version's card.
 - **Downloaded versions.** The «Удалить версию» (Delete version) button in the launcher, or the `PhasmoLauncher\builds` folder on the chosen drive.
 - **The whole launcher.** Close the game and the launcher, then delete `PhasmoLauncher.exe` and the `AppData\LocalLow\PhasmoLauncher` folder. That folder holds the saves of old versions and backups of your main save, so keep a copy if you still need them.
 

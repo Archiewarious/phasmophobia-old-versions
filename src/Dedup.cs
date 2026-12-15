@@ -89,7 +89,7 @@ namespace PhasmoLauncher
                     try { File.Delete(f); } catch (Exception) { }
                     continue;
                 }
-                if (pool.Count == 0) continue;
+                if (pool.Count == 0 || VoiceFix.IsOwnFile(f)) continue;   // the voice fix's originals and copies stay apart
                 string rel = f.Substring(root.Length + 1);
                 long size;
                 try { size = new FileInfo(f).Length; }

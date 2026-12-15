@@ -534,6 +534,7 @@ namespace PhasmoLauncher
                 }
                 List<BuildInfo> b = Builds.Scan(Builds.CandidateRoots(e, extra));
                 Dictionary<string, BuildFacts> bf = DetectAll(b);
+                Dictionary<string, VoiceInfo> vf = VoiceAll(b);
                 foreach (BuildInfo x in b)
                 {
                     // builds moved by hand have no build.ini: compute the size ourselves (read-only)
@@ -552,7 +553,9 @@ namespace PhasmoLauncher
                         diskTotals = totals;
                         builds = b;
                         foreach (KeyValuePair<string, BuildFacts> x in bf) facts[x.Key] = x.Value;
+                        if (!readOnly) voices = vf;
                         scanning = false;
+                        VoiceAfterScan();
                         StartDedup();
                         if (wizRoot == null && Builds.DefaultDisk(disks) != null) wizRoot = Builds.DefaultDisk(disks).Root;
                         if (selName == null) SelectDefault();
@@ -1107,6 +1110,7 @@ namespace PhasmoLauncher
             if (SaveSwap.GameRunning()) { Ask.Info(this, "Phasmophobia уже запущена. Закройте её и попробуйте ещё раз."); return; }
             if (!File.Exists(b.Exe)) { Ask.Info(this, "Нет файла " + b.Exe); return; }
             if (deleting == v.Name) return;
+            if (voiceBusy == v.Name) return;
             if (cloudBusy) return;
             if (CloudBack.IsRunning()) { Ask.Info(this, "Steam ещё перезапускается после прошлой игры: программа возвращает облако. Подождите 1–2 минуты."); return; }
 
@@ -1599,7 +1603,7 @@ namespace PhasmoLauncher
         bool CanDelete(GameVersion v, BuildInfo b)
         {
             return v != null && b != null && !IsInstalled(v) && Builds.InBuildsFolder(b.Dir)
-                && sessionVersion != v.Name && (job == null || job.Version != v.Name) && deleting == null;
+                && sessionVersion != v.Name && (job == null || job.Version != v.Name) && deleting == null && voiceBusy != v.Name;
         }
 
         void AskDelete(GameVersion v)
@@ -1832,6 +1836,7 @@ namespace PhasmoLauncher
         {
             finishedVersion = job.Version;
             finishedDir = dir;
+            if (VoiceAutoWanted) voiceAutoVersion = job.Version;   // fixed after the scan below, if it is on Photon Voice
             job = null;
             ScanAsync();
         }
@@ -1930,6 +1935,8 @@ namespace PhasmoLauncher
             job = null;
             sessionVersion = doneVersion = finishedVersion = deletedVersion = deleting = null;
             previewRecord = null;
+            voices.Clear();
+            voiceBusy = null;
             previewProgress = null;
             previewOld = null;
             sessionSlot = doneSlot = null;
@@ -2068,6 +2075,21 @@ namespace PhasmoLauncher
                     BuildInfo db = BuildFor(v);
                     deletedText = "Освобождено " + (db != null && db.Size > 0 ? Gb(db.Size) : "26,6 ГБ") + " на диске " + (db != null ? Drive(db.Dir) : "D:") +
                                   ". Сейвы этой версии сохранены: если скачаете её снова, прогресс будет на месте.";
+                    break;
+                case "voice-original": PreviewVoice(version, VoiceState.Original, false); Select(version, true); break;
+                case "voice-busy": PreviewVoice(version, VoiceState.Original, true); Select(version, true); break;
+                case "voice-fixed": PreviewVoice(version, VoiceState.Fixed, false); Select(version, true); break;
+                case "voice-unknown": PreviewVoice(version, VoiceState.Unknown, false); Select(version, true); break;
+                case "voice-played":
+                    PreviewVoice(version, VoiceState.Original, false);
+                    PreviewSlots(version, 1);
+                    Select(version, true);
+                    doneVersion = version;
+                    doneSlot = "2026-12-11 05-16 Сейв 1";
+                    previewRecord = new SessionRecord();
+                    previewRecord.Version = version;
+                    previewRecord.Result = "ok";
+                    previewRecord.Extra["voice"] = "archived";
                     break;
                 case "settings": Select(version, true); modal = Over.Settings; break;
                 case "settings-end": Select(version, true); modal = Over.Settings; settingsScroll = 10000; break;
