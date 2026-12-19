@@ -300,6 +300,15 @@ namespace PhasmoLauncher
                 long np = t.GetInt("Prestige") ?? 0;
                 long? pi = t.GetInt("PrestigeIndex");
                 if (pi.HasValue && pi.Value > np) t.SetInt("PrestigeIndex", np, false);
+                // a role the build doesn't have (RoleIndex 23 from a newer version): the game can't draw the profile card and throws
+                // NullReferenceException (the lobby cards, the results and the ghost type don't load, the match can't be left). The default role is 0.
+                long? role = t.GetInt("RoleIndex");
+                int maxR = Catalog.MaxRole(v);
+                if (role.HasValue && role.Value > maxR)
+                {
+                    t.SetInt("RoleIndex", 0, false);
+                    said.Add("Роль профиля " + role.Value.ToString(inv) + " → 0: в " + v.Name + (maxR > 0 ? " роли только 0–" + maxR.ToString(inv) : " этой роли нет") + ", иначе карточки и итоги не загрузятся");
+                }
                 int maxL = Catalog.MaxLevel(v, f.Gen);
                 long? lv = t.GetInt("NewLevel");
                 if (lv.HasValue && lv.Value > maxL)

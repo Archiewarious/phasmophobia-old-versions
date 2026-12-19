@@ -17,6 +17,7 @@ static partial class Tests
         Run("Поколение сейва на скачанных сборках (только чтение, копия метаданных)", TestDetectReal);
         Run("Запись сейва: без изменений не пишет, прежний файл в edit-backup, последние 10", TestSaveWrite);
         Run("Fit: престиж, уровень 0.9, призраки и карты, которых нет в версии", TestFit);
+        Run("Fit: роль профиля (RoleIndex) больше, чем знает сборка, → 0; тема карточки и значок не трогаются", TestFitRole);
         Run("Новый сейв: «Мой сейв», шаблоны «666», «0 (бомж)», «Свой» для B–E; обрыв до переименования", TestCreateKind);
         Run("«Мой сейв»: заново из основного, итог игры в «+ прогресс», обрыв, основной не меняется", TestBeforeLaunch);
         Run("«Свой»: пределы уровня, престижа и денег", TestSaveEdit);
@@ -385,6 +386,47 @@ static partial class Tests
         Directory.CreateDirectory(game);
         File.WriteAllBytes(Path.Combine(game, SaveAdapter.FileDE), Es3.Encrypt(text));
         return game;
+    }
+
+    /// <summary>
+    /// RoleIndex 23 (a role of a newer version) makes 0.9.x throw NullReferenceException in ProfileCard.AssignPlayer: the lobby cards,
+    /// the results and the ghost type don't load and the match can't be left. Roles: 0–8 in 0.9.0.0, 0–10 in 0.9.3.1, other builds 0.
+    /// The card's theme and badge are not touched.
+    /// </summary>
+    static void TestFitRole()
+    {
+        string be = FitBuildE();
+        BuildFacts fe = SaveAdapter.Detect(be);
+        // version, RoleIndex in the save → RoleIndex after
+        object[][] cases =
+        {
+            new object[] { "0.9.0.0", 7, 7 }, new object[] { "0.9.0.0", 8, 8 }, new object[] { "0.9.0.0", 9, 0 }, new object[] { "0.9.0.0", 23, 0 }, new object[] { "0.9.0.0", 0, 0 },
+            new object[] { "0.9.3.1", 7, 7 }, new object[] { "0.9.3.1", 10, 10 }, new object[] { "0.9.3.1", 11, 0 }, new object[] { "0.9.3.1", 23, 0 }, new object[] { "0.9.3.1", 0, 0 },
+            new object[] { "0.9.6.1", 0, 0 }, new object[] { "0.9.6.1", 7, 0 }, new object[] { "0.9.6.1", 23, 0 },
+        };
+        foreach (object[] c in cases)
+        {
+            string ver = (string)c[0];
+            int before = (int)c[1], after = (int)c[2];
+            string game = FitDir("role-" + ver + "-" + before, Es3Sample(E("NewLevel", "int", "50"), E("Prestige", "int", "5"), E("RoleIndex", "int", before.ToString(CultureInfo.InvariantCulture)),
+                                                                          E("CardThemeIndex", "int", "80"), E("BadgeIndex", "int", "1")));
+            string backup = Path.Combine(work, "fit\\role-backup-" + ver + "-" + before);
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            List<string> said = SaveFit.Fit(game, Catalog.Find(ver), be, fe, backup);
+            Es3Text t = ReadEs3(game);
+            string what = ver + ", RoleIndex " + before;
+            Check(t.GetInt("RoleIndex") == after, what + " → " + after + " (стало " + t.GetInt("RoleIndex") + ")");
+            Check(t.GetInt("CardThemeIndex") == 80 && t.GetInt("BadgeIndex") == 1 && t.GetInt("Prestige") == 5 && t.GetInt("NewLevel") == 50, what + ": тема карточки, значок, престиж и уровень не тронуты");
+            if (before == after) Check(said.Count == 0 && !Directory.Exists(backup), what + ": менять нечего — файл не пишется");
+            else
+            {
+                Check(said.Count == 1 && said[0].StartsWith("Роль профиля " + before + " → 0"), what + ": одно сообщение (" + string.Join(" | ", said.ToArray()) + ")");
+                Check(Directory.GetFiles(backup).Length == 1, what + ": прежний файл в edit-backup");
+            }
+        }
+        // a save without RoleIndex stays as it is
+        string g0 = FitDir("role-none", Es3Sample(E("NewLevel", "int", "50"), E("Prestige", "int", "5")));
+        Check(SaveFit.Fit(g0, Catalog.Find("0.9.3.1"), be, fe, null).Count == 0 && ReadEs3(g0).GetInt("RoleIndex") == null, "без RoleIndex в сейве ничего не добавляется");
     }
 
     static void TestFit()

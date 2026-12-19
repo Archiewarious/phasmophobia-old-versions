@@ -157,6 +157,18 @@ namespace PhasmoLauncher
             return 20;                                    // 0.10 проверено 11.12.2026, 0.9 по патчноутам
         }
 
+        /// <summary>
+        /// Highest RoleIndex (profile role) a 0.9+ build knows: 8 in 0.9.0.0, 10 in 0.9.3.1 (проверено по отчёту 15.12.2026: RoleIndex 23 из
+        /// сейва новой версии даёт NullReferenceException в ProfileCard.AssignPlayer). For builds with no table 0: the default role is always valid.
+        /// </summary>
+        public static int MaxRole(GameVersion v)
+        {
+            if (v == null) return 0;
+            if (v.Name == "0.9.0.0") return 8;
+            if (v.Name == "0.9.3.1") return 10;
+            return 0;
+        }
+
         /// <summary>Highest level per prestige: 999 in 0.9.x (не проверено на сборке), 9999 from 0.10.</summary>
         public static int MaxLevel(GameVersion v, SaveGen g)
         {
