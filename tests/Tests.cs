@@ -64,6 +64,7 @@ static partial class Tests
         recycleBin = Path.Combine(work, "recycle");
         if (Directory.Exists(recycleBin)) Directory.Delete(recycleBin, true);
         Slots.Recycle = FakeRecycle;
+        SaveSwap.OnlyUnder = exeDir;   // the owner's real game doesn't count as "the game is running": only the stubs next to this exe
 
         Run("Каталог: все строки таблицы «Все версии»", TestCatalog);
         Run("VDF: libraryfolders, новый и старый формат", TestLibraryFolders);
@@ -100,6 +101,7 @@ static partial class Tests
         Run("Прослойка Steam целиком: --steam с запросом, без запроса, с просроченным", TestShimEndToEnd);
         Run("Возврат облака: замок занят с ожидания прослойки, старая версия в это время не запускается", TestCloudBackLock);
         Run("Карточка «Steam · текущая» без скачанных версий рисуется без исключений", TestCurrentRowCard);
+        Run("Окно целиком (PhasmoLauncher.exe, изолированный профиль): чистый запуск, нет Steam, билд не из каталога, версии удалены", TestWindowStarts);
         if (screenshots != null)
             Run("Скриншоты всех экранов (окно вне экрана, DrawToBitmap)", delegate { Screenshots(screenshots); });
 
@@ -208,14 +210,14 @@ static partial class Tests
     {
         SteamEnv env = SteamEnv.Detect();
         string src = env.CloudConfigPath;
-        Check(src != null && File.Exists(src), "есть sharedconfig.vdf");
+        if (src == null || !File.Exists(src)) { Info("sharedconfig.vdf не найден (Steam не установлен или не входил в аккаунт) — пропуск"); return; }
         string dir = Path.Combine(work, "vdf");
         Directory.CreateDirectory(dir);
         string copy = Path.Combine(dir, "sharedconfig.vdf");
         File.Copy(src, copy, true);   // work on a copy only
         string orig = File.ReadAllText(copy, Encoding.UTF8);
         string was = Vdf.Parse(orig).Str(SteamEnv.CloudKeyPath);
-        Check(was == "0" || was == "1", "в файле есть запись облака игры (" + (was ?? "нет") + ")");
+        if (was != "0" && was != "1") { Info("в sharedconfig.vdf нет записи облака игры (" + (was ?? "нет") + ") — пропуск"); return; }
         bool wasOn = was == "1";   // the real cloud setting may be on (restored after a game) or off
 
         // flip it and flip it back, so both writes, "0" and "1", are checked
@@ -357,12 +359,14 @@ static partial class Tests
         Info("Папка сейва: " + real.LiveDir + (Directory.Exists(real.LiveDir) ? " (есть)" : " (нет)"));
         Info("Данные программы: " + real.DataDir);
         Info("Ключ настроек: " + real.RegFullName);
-        Check(env.SteamPath != null && File.Exists(env.SteamExe), "Steam найден");
+        // what this PC has is only looked at: the tests must pass wherever they run (no Steam, no game, a build the catalog doesn't know yet)
+        if (env.SteamPath == null) { Info("Steam не установлен — пропуск"); return; }
+        Check(File.Exists(env.SteamExe), "steam.exe на месте");
         Check(env.Libraries.Count >= 1, "есть библиотеки");
-        Check(env.GameInstalled, "игра найдена");
-        Check(env.InstalledVersion != null, "версия игры опознана по build");
-        Check(Directory.Exists(real.LiveDir), "папка сейва найдена");
-        Check(env.CloudEnabled.HasValue, "состояние облака игры прочитано");   // on is fine too: the checkbox turns it back on after a game
+        if (env.GameInstalled && env.InstalledVersion == null)
+            Info("ВНИМАНИЕ: build " + env.GameBuildId + " нет в каталоге — в списке будет строка «Steam · текущая»");
+        if (env.AccountId != 0 && env.CloudConfigPath != null && File.Exists(env.CloudConfigPath))
+            Check(env.CloudEnabled.HasValue, "состояние облака игры прочитано");   // on is fine too: the checkbox turns it back on after a game
     }
 
     // ------------------------------------------------------------------ saves
@@ -2162,6 +2166,61 @@ static partial class Tests
     {
         public PreviewForm() : base(true) { }
         protected override bool ShowWithoutActivation { get { return true; } }
+    }
+
+    /// <summary>
+    /// The real PhasmoLauncher.exe window (the one built from these sources, next to Tests.exe) on a throwaway profile:
+    /// PHASMOLAUNCHER_TEST_ROOT gives it its own data, save and registry folders, its own window lock, no real disks or Steam libraries,
+    /// and PHASMOLAUNCHER_TEST_STEAM says what Steam looks like. The window stays open a few seconds; an exception while painting
+    /// ends up in log.txt as «Необработанная ошибка» (in test mode Fatal shows no dialog).
+    /// </summary>
+    static void TestWindowStarts()
+    {
+        string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PhasmoLauncher.exe");
+        string top = Path.Combine(work, "window");
+        if (Directory.Exists(top)) Directory.Delete(top, true);
+        string disk = Path.Combine(top, "disk", "PhasmoLauncher");   // a builds folder with no versions left in it
+        Directory.CreateDirectory(Path.Combine(disk, "builds"));
+        const string done = "[ui]\r\nwizardDone=1\r\n";
+        string[][] cases =
+        {
+            // name, Steam, settings.ini
+            new[] { "первый запуск (мастер)", "", "" },
+            new[] { "Steam не установлен", "none", done },
+            new[] { "билд Steam не из каталога, скачанных версий нет", "unknown", done },
+            new[] { "версии удалены, сейвы и избранное остались", "unknown", done + "[favorites]\r\nversions=0.6.3.1,0.8.1.7\r\n[settings]\r\ncustomRoots=" + disk + "\r\n" },
+        };
+        for (int i = 0; i < cases.Length; i++)
+        {
+            string root = Path.Combine(top, "p" + i.ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(Path.Combine(root, "D", "saves", "0.8.1.7"));
+            Directory.CreateDirectory(Path.Combine(root, "L"));
+            if (cases[i][2].Length > 0) File.WriteAllText(Path.Combine(root, "D", "settings.ini"), cases[i][2]);
+            System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(exe);
+            psi.UseShellExecute = false;
+            psi.EnvironmentVariables[SaveLayout.TestRootVariable] = root;
+            psi.EnvironmentVariables[SteamEnv.TestCloudVariable] = "0";
+            if (cases[i][1].Length > 0) psi.EnvironmentVariables[SteamEnv.TestSteamVariable] = cases[i][1];
+            using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi))
+            {
+                try
+                {
+                    Thread.Sleep(5000);
+                    Check(!p.HasExited, cases[i][0] + ": окно открылось и не закрылось само (код " + (p.HasExited ? p.ExitCode.ToString(CultureInfo.InvariantCulture) : "-") + ")");
+                    string log = LogOf(new SaveLayout { DataDir = Path.Combine(root, "D") });
+                    Check(log.IndexOf("Необработанная ошибка", StringComparison.Ordinal) < 0, cases[i][0] + ": в логе нет необработанной ошибки\n" + log);
+                    Info("ок: " + cases[i][0]);
+                }
+                finally
+                {
+                    if (!p.HasExited)
+                    {
+                        p.CloseMainWindow();
+                        if (!p.WaitForExit(3000)) p.Kill();
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>

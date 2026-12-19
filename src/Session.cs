@@ -455,7 +455,7 @@ namespace PhasmoLauncher
             while (true)
             {
                 Thread.Sleep(5000);
-                Process[] ps = Process.GetProcessesByName("Phasmophobia");
+                Process[] ps = SaveSwap.GameProcesses();
                 if (ps.Length == 0) return code;
                 Log.Write("Игра снова запущена (" + ps.Length + "), жду и её");
                 foreach (Process p in ps)

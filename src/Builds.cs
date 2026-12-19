@@ -124,6 +124,7 @@ namespace PhasmoLauncher
                 roots.Add(p);
             };
             if (extra != null) foreach (string p in extra) if (!string.IsNullOrEmpty(p)) add(p);
+            if (SaveLayout.IsTest) return roots;   // tests: only the folders given, never the real disks and Steam libraries
             if (env != null) foreach (string lib in env.Libraries) add(Path.Combine(lib, FolderName));
             foreach (DriveInfo d in DriveInfo.GetDrives())
             {

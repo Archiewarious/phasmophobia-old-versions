@@ -426,12 +426,36 @@ namespace PhasmoLauncher
             using (RegistryKey k = parent.OpenSubKey(name)) return k != null;
         }
 
+        /// <summary>
+        /// Tests: only a game started from this folder (the stub next to the test exe) counts, so the owner's real game doesn't break them.
+        /// Set by the test program; the launcher started by the tests gets it from PHASMOLAUNCHER_TEST_ROOT.
+        /// </summary>
+        public static string OnlyUnder = SaveLayout.IsTest ? AppDomain.CurrentDomain.BaseDirectory : null;
+
         public static bool GameRunning()
         {
-            Process[] ps = Process.GetProcessesByName("Phasmophobia");
+            Process[] ps = GameProcesses();
             bool any = ps.Length > 0;
             foreach (Process p in ps) p.Dispose();
             return any;
+        }
+
+        /// <summary>Running Phasmophobia processes; the caller disposes them.</summary>
+        public static Process[] GameProcesses()
+        {
+            List<Process> r = new List<Process>();
+            foreach (Process p in Process.GetProcessesByName("Phasmophobia"))
+            {
+                if (OnlyUnder == null || StartedUnder(p, OnlyUnder)) r.Add(p);
+                else p.Dispose();
+            }
+            return r.ToArray();
+        }
+
+        static bool StartedUnder(Process p, string folder)
+        {
+            try { return p.MainModule.FileName.StartsWith(folder, StringComparison.OrdinalIgnoreCase); }
+            catch (Exception) { return false; }   // no access: not ours
         }
     }
 

@@ -34,7 +34,7 @@ namespace PhasmoLauncher
 
             // window: single instance
             bool first;
-            using (Mutex single = new Mutex(true, WindowMutex, out first))
+            using (Mutex single = new Mutex(true, SaveLayout.IsTest ? WindowMutex + ".Test" : WindowMutex, out first))
             {
                 // after an update the previous window is still closing: wait for it instead of bringing it forward
                 if (!first && Array.IndexOf(args, Updater.UpdatedArg) >= 0) first = WaitWindowLock(single, 20000);
