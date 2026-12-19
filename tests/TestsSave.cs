@@ -269,7 +269,7 @@ static partial class Tests
         SteamEnv env = SteamEnv.Detect();
         List<KeyValuePair<string, string>> found = new List<KeyValuePair<string, string>>();
         foreach (BuildInfo bi in Builds.Scan(Builds.CandidateRoots(env, null))) found.Add(new KeyValuePair<string, string>(bi.Version, bi.Dir));
-        if (env.GameDir != null) found.Add(new KeyValuePair<string, string>("steam-" + (env.InstalledVersion != null ? env.InstalledVersion.Name : "?"), env.GameDir));
+        if (env.GameDir != null) found.Add(new KeyValuePair<string, string>("steam-" + (env.InstalledVersion != null ? env.InstalledVersion.Name : "unknown"), env.GameDir));
         if (found.Count == 0) { Info("скачанных сборок нет — пропуск"); return; }
         foreach (KeyValuePair<string, string> b in found)
         {

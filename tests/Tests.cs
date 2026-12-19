@@ -99,6 +99,7 @@ static partial class Tests
         Run("Сеанс «напрямую» целиком: PhasmoLauncher.exe --session, заглушка вместо игры", TestSessionEndToEnd);
         Run("Прослойка Steam целиком: --steam с запросом, без запроса, с просроченным", TestShimEndToEnd);
         Run("Возврат облака: замок занят с ожидания прослойки, старая версия в это время не запускается", TestCloudBackLock);
+        Run("Карточка «Steam · текущая» без скачанных версий рисуется без исключений", TestCurrentRowCard);
         if (screenshots != null)
             Run("Скриншоты всех экранов (окно вне экрана, DrawToBitmap)", delegate { Screenshots(screenshots); });
 
@@ -2163,6 +2164,42 @@ static partial class Tests
         protected override bool ShowWithoutActivation { get { return true; } }
     }
 
+    /// <summary>
+    /// 0.3.0 and 0.2.0 threw NullReferenceException while painting the «Steam · текущая» card (a Steam build missing from the catalog,
+    /// selected by default when no version is downloaded): WinForms puts a red cross over the window and Fatal shows a dialog on every repaint.
+    /// An exception in OnPaint goes to Application.ThreadException, so it is caught there.
+    /// </summary>
+    static void TestCurrentRowCard()
+    {
+        List<Exception> thrown = new List<Exception>();
+        ThreadExceptionEventHandler h = delegate (object s, ThreadExceptionEventArgs e) { thrown.Add(e.Exception); };
+        Application.ThreadException += h;
+        try
+        {
+            using (PreviewForm f = new PreviewForm())
+            {
+                f.StartPosition = FormStartPosition.Manual;
+                f.Location = new Point(-20000, -20000);
+                f.ShowInTaskbar = false;
+                f.Show();
+                DateTime until = DateTime.UtcNow.AddSeconds(20);
+                while (!f.ScanFinished && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(30); }
+                Check(f.ScanFinished, "поиск дисков и сборок закончился");
+                foreach (string screen in new[] { "steam-current", "steam-current-default" })
+                {
+                    f.Preview(screen, null);
+                    Check(f.CurrentRowSelected, screen + ": выбрана строка «Steam · текущая»");
+                    for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(10); }
+                    f.Snapshot().Dispose();
+                    for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(10); }
+                    Check(thrown.Count == 0, screen + ": карточка нарисована без исключения" + (thrown.Count > 0 ? " (" + thrown[0] + ")" : ""));
+                }
+                f.Close();
+            }
+        }
+        finally { Application.ThreadException -= h; }
+    }
+
     // screen, version, file
     static readonly string[][] Screens =
     {
@@ -2204,6 +2241,7 @@ static partial class Tests
         new[] { "voice-played", "0.9.3.1", "10-голос-5-после-игры" },
         new[] { "fixes-original", "0.9.3.1", "10-голос-6-и-профиль" },
         new[] { "fixes-fixed", "0.9.3.1", "10-голос-7-и-профиль-исправлено" },
+        new[] { "steam-current", null, "4-библиотека-steam-неизвестная-сборка" },
     };
 
     static void Screenshots(string dir)

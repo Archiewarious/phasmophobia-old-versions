@@ -571,6 +571,7 @@ namespace PhasmoLauncher
 
         /// <summary>For screenshots: waits for the background drive and build scan.</summary>
         public bool ScanFinished { get { return !scanning; } }
+        public bool CurrentRowSelected { get { return selName == CurrentRow; } }   // tests
 
         List<string> CustomRoots()
         {
@@ -2120,6 +2121,15 @@ namespace PhasmoLauncher
                     break;
                 case "settings": Select(version, true); modal = Over.Settings; break;
                 case "settings-end": Select(version, true); modal = Over.Settings; settingsScroll = 10000; break;
+                case "steam-current":
+                case "steam-current-default":
+                    // a Steam build that is not in the catalog and no downloaded versions: the «Steam · текущая» card (v == null)
+                    env.GameDir = "C:\\Steam\\steamapps\\common\\Phasmophobia";
+                    env.GameBuildId = env.GameManifest = "999999999";
+                    builds = new List<BuildInfo>();
+                    if (screen == "steam-current") Select(CurrentRow, true);
+                    else { selName = null; SelectDefault(); }
+                    break;
             }
             PlaceSearch();
             Invalidate();

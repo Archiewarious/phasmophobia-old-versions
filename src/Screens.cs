@@ -1029,7 +1029,7 @@ namespace PhasmoLauncher
                 InfoCards(c, x, y, w, size, save);
                 y += 66;
             }
-            if (doneVersion == v.Name && doneCloudBack)
+            if (v != null && doneVersion == v.Name && doneCloudBack)
             {
                 float ch = PaintCloudResult(c, x, y + 16, w);   // the cloud restore after this game
                 if (ch > 0) y += 16 + ch;
