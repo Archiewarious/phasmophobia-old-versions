@@ -17,7 +17,7 @@ static partial class Tests
         Run("Поколение сейва на скачанных сборках (только чтение, копия метаданных)", TestDetectReal);
         Run("Запись сейва: без изменений не пишет, прежний файл в edit-backup, последние 10", TestSaveWrite);
         Run("Fit: престиж, уровень 0.9, призраки и карты, которых нет в версии", TestFit);
-        Run("Fit: роль профиля (RoleIndex) больше, чем знает сборка, → 0; тема карточки и значок не трогаются", TestFitRole);
+        Run("Fit: роль профиля (RoleIndex) больше, чем знает сборка, → 0; на сборках без проверенных пределов оформление профиля → по умолчанию", TestFitRole);
         Run("Новый сейв: «Мой сейв», шаблоны «666», «0 (бомж)», «Свой» для B–E; обрыв до переименования", TestCreateKind);
         Run("«Мой сейв»: заново из основного, итог игры в «+ прогресс», обрыв, основной не меняется", TestBeforeLaunch);
         Run("«Свой»: пределы уровня, престижа и денег", TestSaveEdit);
@@ -390,8 +390,8 @@ static partial class Tests
 
     /// <summary>
     /// RoleIndex 23 (a role of a newer version) makes 0.9.x throw NullReferenceException in ProfileCard.AssignPlayer: the lobby cards,
-    /// the results and the ghost type don't load and the match can't be left. Roles: 0–8 in 0.9.0.0, 0–10 in 0.9.3.1, other builds 0.
-    /// The card's theme and badge are not touched.
+    /// the results and the ghost type don't load and the match can't be left. Roles: 0–8 in 0.9.0.0, 0–10 in 0.9.3.1 (the card's theme and
+    /// badge are not touched there). On any other 0.9+ build the whole look of the profile (role, card theme, badge, colours) goes to 0.
     /// </summary>
     static void TestFitRole()
     {
@@ -402,7 +402,6 @@ static partial class Tests
         {
             new object[] { "0.9.0.0", 7, 7 }, new object[] { "0.9.0.0", 8, 8 }, new object[] { "0.9.0.0", 9, 0 }, new object[] { "0.9.0.0", 23, 0 }, new object[] { "0.9.0.0", 0, 0 },
             new object[] { "0.9.3.1", 7, 7 }, new object[] { "0.9.3.1", 10, 10 }, new object[] { "0.9.3.1", 11, 0 }, new object[] { "0.9.3.1", 23, 0 }, new object[] { "0.9.3.1", 0, 0 },
-            new object[] { "0.9.6.1", 0, 0 }, new object[] { "0.9.6.1", 7, 0 }, new object[] { "0.9.6.1", 23, 0 },
         };
         foreach (object[] c in cases)
         {
@@ -423,6 +422,24 @@ static partial class Tests
                 Check(said.Count == 1 && said[0].StartsWith("Роль профиля " + before + " → 0"), what + ": одно сообщение (" + string.Join(" | ", said.ToArray()) + ")");
                 Check(Directory.GetFiles(backup).Length == 1, what + ": прежний файл в edit-backup");
             }
+        }
+        // builds without measured limits: role, card theme, badge and colours → 0, everything else stays
+        foreach (string ver in new string[] { "0.9.6.1", "0.10.1.2" })
+        {
+            string game = FitDir("look-" + ver, Es3Sample(E("NewLevel", "int", "50"), E("Prestige", "int", "5"), E("RoleIndex", "int", "23"),
+                                                           E("CardThemeIndex", "int", "80"), E("BadgeIndex", "int", "1"), E("LegacyAccent", "int", "7"),
+                                                           E("LegacyBackground", "int", "6"), E("LegacyColor", "int", "0")));
+            string backup = Path.Combine(work, "fit\\look-backup-" + ver);
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            List<string> said = SaveFit.Fit(game, Catalog.Find(ver), be, fe, backup);
+            Es3Text t = ReadEs3(game);
+            Check(t.GetInt("RoleIndex") == 0 && t.GetInt("CardThemeIndex") == 0 && t.GetInt("BadgeIndex") == 0 && t.GetInt("LegacyAccent") == 0
+                  && t.GetInt("LegacyBackground") == 0 && t.GetInt("LegacyColor") == 0, ver + ": оформление профиля → 0");
+            Check(t.GetInt("Prestige") == 5 && t.GetInt("NewLevel") == 50, ver + ": престиж и уровень не тронуты");
+            Check(said.Count == 1 && said[0].StartsWith("Оформление профиля (RoleIndex, CardThemeIndex, BadgeIndex, LegacyAccent, LegacyBackground") && !said[0].Contains("LegacyColor"),
+                  ver + ": одно сообщение, без ключа, который и так 0 (" + string.Join(" | ", said.ToArray()) + ")");
+            Check(Directory.GetFiles(backup).Length == 1, ver + ": прежний файл в edit-backup");
+            Check(SaveFit.Fit(game, Catalog.Find(ver), be, fe, null).Count == 0, ver + ": второй раз менять нечего");
         }
         // a save without RoleIndex stays as it is
         string g0 = FitDir("role-none", Es3Sample(E("NewLevel", "int", "50"), E("Prestige", "int", "5")));

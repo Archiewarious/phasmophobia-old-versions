@@ -300,14 +300,30 @@ namespace PhasmoLauncher
                 long np = t.GetInt("Prestige") ?? 0;
                 long? pi = t.GetInt("PrestigeIndex");
                 if (pi.HasValue && pi.Value > np) t.SetInt("PrestigeIndex", np, false);
-                // a role the build doesn't have (RoleIndex 23 from a newer version): the game can't draw the profile card and throws
-                // NullReferenceException (the lobby cards, the results and the ghost type don't load, the match can't be left). The default role is 0.
-                long? role = t.GetInt("RoleIndex");
-                int maxR = Catalog.MaxRole(v);
-                if (role.HasValue && role.Value > maxR)
+                if (Catalog.ProfileLimitsKnown(v))
                 {
-                    t.SetInt("RoleIndex", 0, false);
-                    said.Add("Роль профиля " + role.Value.ToString(inv) + " → 0: в " + v.Name + (maxR > 0 ? " роли только 0–" + maxR.ToString(inv) : " этой роли нет") + ", иначе карточки и итоги не загрузятся");
+                    // a role the build doesn't have (RoleIndex 23 from a newer version): the game can't draw the profile card and throws
+                    // NullReferenceException (the lobby cards, the results and the ghost type don't load, the match can't be left). The default role is 0.
+                    long? role = t.GetInt("RoleIndex");
+                    int maxR = Catalog.MaxRole(v);
+                    if (role.HasValue && role.Value > maxR)
+                    {
+                        t.SetInt("RoleIndex", 0, false);
+                        said.Add("Роль профиля " + role.Value.ToString(inv) + " → 0: в " + v.Name + " роли только 0–" + maxR.ToString(inv) + ", иначе карточки и итоги не загрузятся");
+                    }
+                }
+                else
+                {
+                    // no measured limits for this build: the look of the profile (role, card theme, badge, colours) goes back to the default,
+                    // since a save from a newer version can hold an index this build doesn't have
+                    List<string> reset = new List<string>();
+                    foreach (string k in Catalog.ProfileLookKeys)
+                    {
+                        long? x = t.GetInt(k);
+                        if (x.HasValue && x.Value != 0) { t.SetInt(k, 0, false); reset.Add(k); }
+                    }
+                    if (reset.Count > 0)
+                        said.Add("Оформление профиля (" + string.Join(", ", reset.ToArray()) + ") → по умолчанию: у " + v.Name + " нет проверенных пределов, иначе карточки и итоги могут не загрузиться");
                 }
                 int maxL = Catalog.MaxLevel(v, f.Gen);
                 long? lv = t.GetInt("NewLevel");

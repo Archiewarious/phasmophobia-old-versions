@@ -169,6 +169,18 @@ namespace PhasmoLauncher
             return 0;
         }
 
+        /// <summary>
+        /// Builds whose profile limits are measured (RoleIndex above; ProfileTheme, PrestigeBadge, BadgeSlot and ProfileCustomiser are the same
+        /// in both, checked 19.12.2026). On any other 0.9+ build Fit puts the profile look (role, card theme, badge, colours) back to the default.
+        /// </summary>
+        public static bool ProfileLimitsKnown(GameVersion v)
+        {
+            return v != null && (v.Name == "0.9.0.0" || v.Name == "0.9.3.1");
+        }
+
+        /// <summary>The profile look keys of the save: indexes into lists inside the game. An index the build doesn't have breaks the profile card.</summary>
+        public static readonly string[] ProfileLookKeys = { "RoleIndex", "CardThemeIndex", "BadgeIndex", "LegacyAccent", "LegacyBackground", "LegacyColor" };
+
         /// <summary>Highest level per prestige: 999 in 0.9.x (не проверено на сборке), 9999 from 0.10.</summary>
         public static int MaxLevel(GameVersion v, SaveGen g)
         {
