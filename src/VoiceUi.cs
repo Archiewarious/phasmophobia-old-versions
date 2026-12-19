@@ -57,11 +57,12 @@ namespace PhasmoLauncher
         }
 
         bool fixOfferDone;                                        // the question was settled in this run of the window
-        List<string> fixQueue = new List<string>();               // versions the answer «Починить» still has to fix, one after another
+        List<string> fixQueue = new List<string>();               // versions still to be fixed one after another (the start-up fix)
 
         /// <summary>
-        /// After a scan, once per run: downloaded versions (in the builds folder, not the Steam game) whose voice can be fixed get one question.
-        /// «Не сейчас» is remembered per version (settings.ini [fixAsked]), so it isn't asked again. Nothing is changed without the answer.
+        /// After a scan, once per run: downloaded versions (in the builds folder, not the Steam game) whose voice can be fixed are fixed without a
+        /// question, one after another. «Вернуть как было» on the card is remembered per version (settings.ini [fixAsked]), so a reverted version
+        /// isn't fixed again by itself. The originals stay, and the notice after the fix says what changed.
         /// </summary>
         void OfferFixes()
         {
@@ -78,11 +79,8 @@ namespace PhasmoLauncher
             fixOfferDone = true;
             List<string> offer = FixOffer.Pick(need, settings);
             if (offer.Count == 0) return;
-            BeginInvoke(new MethodInvoker(delegate
-            {
-                if (Ask.Show(this, FixOffer.Text(offer), "Починить", "Не сейчас") == 0) { fixQueue = offer; FixQueueNext(); }
-                else { FixOffer.Decline(settings, offer); SaveSettings(); }
-            }));
+            fixQueue = offer;
+            FixQueueNext();
         }
 
         void FixQueueNext()
@@ -200,6 +198,7 @@ namespace PhasmoLauncher
                         if (vAfter != null) voices[name] = vAfter;
                         if (pAfter != null) profiles[name] = pAfter;
                         bool revert = op == FixOp.VoiceRevert || op == FixOp.ProfileRevert;
+                        if (op == FixOp.VoiceRevert && errors.Count == 0) { FixOffer.Decline(settings, new List<string> { name }); SaveSettings(); }   // reverted by hand: don't fix it again by itself
                         if (errors.Count > 0) ShowNotice("Не получилось (" + name + "): " + string.Join("; ", errors.ToArray()), true);
                         else if (revert) ShowNotice("Файлы " + name + " снова как были.", false);
                         else if (done.Count > 0)

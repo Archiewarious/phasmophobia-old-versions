@@ -27,8 +27,8 @@ static partial class Tests
         Run("Голос: обрыв в каждой точке правки и отката", TestVoiceCrash);
         Run("Голос: нет места, идёт игра, не папка программы, починка занята", TestVoiceRefusals);
         Run("Голос: лог игры, одинаковые файлы не трогают оригиналы", TestVoiceLogAndDedup);
-        Run("Вопрос «починить найденные версии»: один раз, отказ запоминается, после правки не нужен", TestFixOffer);
-        Run("Вопрос «починить найденные версии» в настоящем окне: один раз, Esc запоминается, Enter чинит", TestFixOfferWindow);
+        Run("Починка голоса при запуске: какие версии, откат запоминается, после правки не нужна", TestFixOffer);
+        Run("Починка голоса при запуске в настоящем окне: без вопроса, версия чинится, после отката не чинится", TestFixOfferWindow);
         if (voiceSource != null) Run("Голос на настоящей сборке (только чтение): " + voiceSource, TestVoiceReal);
     }
 
@@ -630,8 +630,8 @@ static partial class Tests
     }
 
     /// <summary>
-    /// The real window on a throwaway profile with a downloaded version whose voice is not fixed: the question appears once and changes nothing
-    /// until it is answered; Esc («Не сейчас») is remembered in settings.ini and the next start is quiet; Enter («Починить») fixes the version.
+    /// The real window on a throwaway profile with a downloaded version whose voice is not fixed: no question appears and the version gets fixed
+    /// by itself; a profile where the version is opted out of the fix ([fixAsked], what «Вернуть как было» writes) leaves the files alone.
     /// </summary>
     static void TestFixOfferWindow()
     {
@@ -639,66 +639,47 @@ static partial class Tests
         string pl = Path.GetFullPath(Path.Combine(vb.Dir, "..\\.."));   // ...\PhasmoLauncher
         string top = Path.Combine(work, "offer-profile");
         if (Directory.Exists(top)) Directory.Delete(top, true);
+
+        // 1. a new profile: no question, the version ends up fixed (through the same copy and verify), nothing is written to [fixAsked]
         string root = Path.Combine(top, "p1");
         Directory.CreateDirectory(Path.Combine(root, "D"));
         Directory.CreateDirectory(Path.Combine(root, "L"));
         string ini = Path.Combine(root, "D", "settings.ini");
         File.WriteAllText(ini, "[ui]\r\nwizardDone=1\r\n[settings]\r\ncustomRoots=" + pl + "\r\n");
-
-        // 1. the question is up, nothing is changed; Esc = «Не сейчас»
         using (System.Diagnostics.Process p = StartWindow(root))
         {
             try
             {
-                IntPtr q = WaitQuestion(p, 20);
-                Check(q != IntPtr.Zero, "вопрос появился");
-                foreach (string f in VoiceFiles) Check(SameBytes(File.ReadAllBytes(Path.Combine(vb.Data, f)), vb.Original[f]), "пока вопрос без ответа, файл " + f + " не тронут");
-                PostMessage(q, 0x0100 /* WM_KEYDOWN */, (IntPtr)0x1B /* VK_ESCAPE */, IntPtr.Zero);
-                bool saved = false;
-                for (int i = 0; i < 50 && !saved; i++) { Thread.Sleep(100); saved = Ini.Load(ini).Get(FixOffer.Section, "0.9.3.1", "") == "voice"; }
-                Check(saved, "«Не сейчас» записано в settings.ini [fixAsked]");
-                Thread.Sleep(1500);
-                Check(FindQuestion(p.Id) == IntPtr.Zero, "после ответа вопрос закрылся и не вернулся");
-                foreach (string f in VoiceFiles) Check(SameBytes(File.ReadAllBytes(Path.Combine(vb.Data, f)), vb.Original[f]), "после отказа файл " + f + " не тронут");
-            }
-            finally { StopWindow(p); }
-        }
-
-        // 2. the next start: declined, no question
-        using (System.Diagnostics.Process p = StartWindow(root))
-        {
-            try
-            {
-                Check(WaitQuestion(p, 8) == IntPtr.Zero && !p.HasExited, "после отказа при следующем запуске вопроса нет");
-                foreach (string f in VoiceFiles) Check(SameBytes(File.ReadAllBytes(Path.Combine(vb.Data, f)), vb.Original[f]), "и файл " + f + " не тронут");
-            }
-            finally { StopWindow(p); }
-        }
-
-        // 3. a profile that never answered: Enter = «Починить», the version ends up fixed (through the same copy and verify)
-        string root2 = Path.Combine(top, "p2");
-        Directory.CreateDirectory(Path.Combine(root2, "D"));
-        Directory.CreateDirectory(Path.Combine(root2, "L"));
-        File.WriteAllText(Path.Combine(root2, "D", "settings.ini"), "[ui]\r\nwizardDone=1\r\n[settings]\r\ncustomRoots=" + pl + "\r\n");
-        using (System.Diagnostics.Process p = StartWindow(root2))
-        {
-            try
-            {
-                IntPtr q = WaitQuestion(p, 20);
-                Check(q != IntPtr.Zero, "новый профиль: вопрос появился");
-                PostMessage(q, 0x0100, (IntPtr)0x0D /* VK_RETURN */, IntPtr.Zero);
                 bool fixedNow = false;
-                for (int i = 0; i < 150 && !fixedNow; i++)
+                for (int i = 0; i < 200 && !fixedNow; i++)
                 {
                     Thread.Sleep(100);
                     fixedNow = true;
                     try { foreach (string f in VoiceFiles) if (!SameBytes(File.ReadAllBytes(Path.Combine(vb.Data, f)), vb.Fixed[f])) fixedNow = false; }
                     catch (IOException) { fixedNow = false; }
                 }
-                Check(fixedNow, "«Починить»: resources.assets, level1 и level13 стали как после правки");
+                Check(fixedNow, "без вопроса: resources.assets, level1 и level13 стали как после правки");
+                Check(FindQuestion(p.Id) == IntPtr.Zero, "вопроса не было");
                 Thread.Sleep(1500);
-                Check(!p.HasExited && FindQuestion(p.Id) == IntPtr.Zero, "окно живо, второго вопроса нет");
-                Check(Ini.Load(Path.Combine(root2, "D", "settings.ini")).Get(FixOffer.Section, "0.9.3.1", "") == "", "после «Починить» отказ не записывался");
+                Check(!p.HasExited && FindQuestion(p.Id) == IntPtr.Zero, "окно живо, вопроса нет и после правки");
+                Check(Ini.Load(ini).Get(FixOffer.Section, "0.9.3.1", "") == "", "отказ не записывался");
+            }
+            finally { StopWindow(p); }
+        }
+
+        // 2. the same files back to the originals and the version opted out: the window leaves them alone
+        foreach (string f in VoiceFiles) File.WriteAllBytes(Path.Combine(vb.Data, f), vb.Original[f]);
+        string root2 = Path.Combine(top, "p2");
+        Directory.CreateDirectory(Path.Combine(root2, "D"));
+        Directory.CreateDirectory(Path.Combine(root2, "L"));
+        File.WriteAllText(Path.Combine(root2, "D", "settings.ini"), "[ui]\r\nwizardDone=1\r\n[settings]\r\ncustomRoots=" + pl + "\r\n[fixAsked]\r\n0.9.3.1=voice\r\n");
+        using (System.Diagnostics.Process p = StartWindow(root2))
+        {
+            try
+            {
+                Thread.Sleep(8000);
+                Check(!p.HasExited && FindQuestion(p.Id) == IntPtr.Zero, "версия с отказом: окно живо, вопроса нет");
+                foreach (string f in VoiceFiles) Check(SameBytes(File.ReadAllBytes(Path.Combine(vb.Data, f)), vb.Original[f]), "версия с отказом: файл " + f + " не тронут");
             }
             finally { StopWindow(p); }
         }
@@ -712,8 +693,8 @@ static partial class Tests
     }
 
     /// <summary>
-    /// What the window asks about after a scan (MainForm.OfferFixes): downloaded versions whose voice needs the fix and weren't declined.
-    /// «Не сейчас» goes to settings.ini [fixAsked] and survives a restart; «Починить» (state Fixed) removes the need.
+    /// What the window fixes by itself after a scan (MainForm.OfferFixes): downloaded versions whose voice needs the fix and aren't opted out.
+    /// The opt-out (what «Вернуть как было» writes) goes to settings.ini [fixAsked] and survives a restart; a fixed version (state Fixed) needs nothing.
     /// </summary>
     static void TestFixOffer()
     {
@@ -743,11 +724,5 @@ static partial class Tests
         // after the fix the version needs nothing, and reverting it (Original again) doesn't bring the question back for a declined one
         Check(FixOffer.Pick(Needs("0.9.6.1", false), again).Count == 0, "после правки вопрос не нужен");
         Check(FixOffer.Pick(Needs("0.9.0.0", true), again).Count == 0, "откат правки у версии с отказом: вопрос не возвращается, кнопка на карточке есть");
-
-        // the cloud profile is never part of the question
-        string text = FixOffer.Text(new List<string> { "0.9.0.0", "0.9.3.1" });
-        Check(text.Contains("0.9.0.0") && text.Contains("0.9.3.1") && text.Contains("оригиналы остаются") && text.Contains("Починить сейчас?"), "текст: список версий, оригиналы, вопрос");
-        Check(text.IndexOf("облак", StringComparison.OrdinalIgnoreCase) < 0 && text.IndexOf("Unity", StringComparison.OrdinalIgnoreCase) < 0, "про облако Kinetic и окно Unity в вопросе нет: его правка не предлагается");
-        Check(FixOffer.Text(new List<string> { "0.9.3.1" }).StartsWith("Нашлась версия"), "одна версия — единственное число");
     }
 }
