@@ -79,7 +79,7 @@ Versions on Photon Voice (0.9.0.0 and 0.9.3.1 are checked) connect voice chat to
 - It changes 3 files of that version (`resources.assets`, `level1`, `level13`): the voice server's AppId and one setting that asks for Steam authentication. The originals stay next to them as `*.orig-voice`, so the version takes about 310 MB more.
 - «Вернуть как было» (Undo) on the card puts the originals back.
 - Voice goes through the launcher's own Photon Voice application: the free plan allows 20 players online at once. Voice works between players whose versions are fixed the same way.
-- With «Чинить старые версии сразу после скачивания» (Fix old versions right after download) in Settings, on by default, a newly downloaded version is fixed without asking (voice and the profile below).
+- With «Чинить голос в старых версиях» in Settings, on by default, a newly downloaded version gets the voice fix without asking, and at start the launcher asks once about the already downloaded versions that still need it («Нашлись версии, в которых не работает голос»: «Починить» / «Не сейчас»). «Не сейчас» is remembered per version (`settings.ini`, `[fixAsked]`); the button on the card stays. Nothing is changed without the answer. The profile below is never switched on by itself.
 
 **Profile from Kinetic's cloud.** In 0.9.x the game takes your level and prestige from Kinetic's cloud over the version's save. Prestige above 20 is unknown to these versions, and then other players in the room don't get the ghost type and the results screen. The «Профиль» (Profile) row on the card has «Отключить облако Kinetic» (Turn off Kinetic's cloud):
 

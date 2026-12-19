@@ -77,6 +77,14 @@ namespace PhasmoLauncher
         {
             string fakeSteam = SaveLayout.IsTest ? Environment.GetEnvironmentVariable(TestSteamVariable) : null;
             if (fakeSteam == "none") return;   // tests: Steam is not installed
+            if (fakeSteam == "unknown")
+            {
+                // tests: Steam with the game installed, but a build the catalog doesn't know; nothing else of the real Steam is read
+                SteamPath = FindSteamPath() ?? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "PhasmoLauncherTestSteam");
+                GameDir = System.IO.Path.Combine(SteamPath, "steamapps\\common\\Phasmophobia");
+                GameBuildId = GameManifest = "999999999";
+                return;
+            }
             SteamPath = FindSteamPath();
             if (SteamPath == null) return;
 
@@ -93,13 +101,6 @@ namespace PhasmoLauncher
                 GameBuildId = st.Str("buildid");
                 GameManifest = st.Str("InstalledDepots", Catalog.DepotId, "manifest");
                 break;
-            }
-
-            if (fakeSteam == "unknown")
-            {
-                // tests: the installed build is one the catalog doesn't know
-                GameDir = System.IO.Path.Combine(SteamPath, "steamapps\\common\\Phasmophobia");
-                GameBuildId = GameManifest = "999999999";
             }
 
             DetectAccount();

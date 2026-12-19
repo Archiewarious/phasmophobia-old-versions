@@ -557,6 +557,7 @@ namespace PhasmoLauncher
                         if (!readOnly) { voices = vf; profiles = pf; }
                         scanning = false;
                         VoiceAfterScan();
+                        OfferFixes();
                         StartDedup();
                         if (wizRoot == null && Builds.DefaultDisk(disks) != null) wizRoot = Builds.DefaultDisk(disks).Root;
                         if (selName == null) SelectDefault();

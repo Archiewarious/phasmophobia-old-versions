@@ -53,7 +53,50 @@ namespace PhasmoLauncher
             GameVersion v = Catalog.Find(voiceAutoVersion);
             if (!voices.ContainsKey(voiceAutoVersion) && !profiles.ContainsKey(voiceAutoVersion)) return;
             voiceAutoVersion = null;
-            if (v != null && VoiceAutoWanted && (VoiceNeeded(v) || ProfileNeeded(v))) StartFix(v, FixOp.Auto, false);
+            if (v != null && VoiceAutoWanted && VoiceNeeded(v)) StartFix(v, FixOp.Auto, false);   // the cloud profile (phasmo-offline) is never switched on by itself
+        }
+
+        bool fixOfferDone;                                        // the question was settled in this run of the window
+        List<string> fixQueue = new List<string>();               // versions the answer «Починить» still has to fix, one after another
+
+        /// <summary>
+        /// After a scan, once per run: downloaded versions (in the builds folder, not the Steam game) whose voice can be fixed get one question.
+        /// «Не сейчас» is remembered per version (settings.ini [fixAsked]), so it isn't asked again. Nothing is changed without the answer.
+        /// </summary>
+        void OfferFixes()
+        {
+            if (fixOfferDone || readOnly || !VoiceAutoWanted) return;
+            if (wizard || modal != Over.None || voiceBusy != null || voiceAutoVersion != null) return;
+            if (sessionVersion != null || job != null || deleting != null || updating || Session.IsRunning() || SaveSwap.GameRunning()) return;
+            List<KeyValuePair<string, bool>> need = new List<KeyValuePair<string, bool>>();
+            foreach (BuildInfo b in builds)
+            {
+                GameVersion v = Catalog.Find(b.Version);
+                if (v == null || IsInstalled(v) || !Builds.InBuildsFolder(b.Dir)) continue;
+                need.Add(new KeyValuePair<string, bool>(v.Name, VoiceNeeded(v)));
+            }
+            fixOfferDone = true;
+            List<string> offer = FixOffer.Pick(need, settings);
+            if (offer.Count == 0) return;
+            BeginInvoke(new MethodInvoker(delegate
+            {
+                if (Ask.Show(this, FixOffer.Text(offer), "Починить", "Не сейчас") == 0) { fixQueue = offer; FixQueueNext(); }
+                else { FixOffer.Decline(settings, offer); SaveSettings(); }
+            }));
+        }
+
+        void FixQueueNext()
+        {
+            while (fixQueue.Count > 0)
+            {
+                string name = fixQueue[0];
+                fixQueue.RemoveAt(0);
+                GameVersion v = Catalog.Find(name);
+                if (v == null || !VoiceNeeded(v)) continue;
+                StartFix(v, FixOp.Voice, false);
+                if (voiceBusy == null) fixQueue.Clear();   // refused (a game started meanwhile): the rest waits for the next run
+                return;
+            }
         }
 
         VoiceInfo VoiceOf(GameVersion v)
@@ -125,7 +168,7 @@ namespace PhasmoLauncher
             voiceTotal = 0;
             Invalidate();
             string dir = b.Dir, name = v.Name;
-            bool doVoice = op == FixOp.Voice || op == FixOp.Auto && VoiceNeeded(v), doProfile = op == FixOp.Profile || op == FixOp.Auto && ProfileNeeded(v);
+            bool doVoice = op == FixOp.Voice || op == FixOp.Auto && VoiceNeeded(v), doProfile = op == FixOp.Profile;
             Func<string> blocked = delegate { return Session.IsRunning() ? "Сейчас идёт игра: файлы версии можно менять после неё." : SaveSwap.GameRunning() ? "Phasmophobia запущена." : null; };
             Action<int, int> progress = delegate (int done, int total)
             {
@@ -167,6 +210,8 @@ namespace PhasmoLauncher
                             ShowNotice(name + ": " + string.Join(", ", s.ToArray()) + ". Оригиналы файлов лежат рядом, вернуть можно на карточке.", false);
                         }
                         Invalidate();
+                        if (errors.Count > 0) fixQueue.Clear();
+                        else FixQueueNext();
                     }));
                 }
                 catch (InvalidOperationException) { }
@@ -219,7 +264,7 @@ namespace PhasmoLauncher
             if (pi != null && pi.State != ProfileState.None)
             {
                 FixRow r = new FixRow { Name = "Профиль", Id = "profile" };
-                bool mine = busy && (busyOp == FixOp.Profile || busyOp == FixOp.ProfileRevert || busyOp == FixOp.Auto && pi.State == ProfileState.Original);
+                bool mine = busy && (busyOp == FixOp.Profile || busyOp == FixOp.ProfileRevert);
                 if (mine) r.Text = busyOp == FixOp.ProfileRevert ? "возвращаю файл…" : "меняю файл…";
                 else if (pi.State == ProfileState.Original)
                 {
